@@ -37,9 +37,17 @@ const R3D = (() => {
   // pixel-art look: render at 1/PIXEL_SCALE resolution, upscale nearest-neighbor
   let PIXEL_SCALE = 2;
 
-  // prevailing wind — smoke & steam drift this far (in tiles) downwind as they
-  // rise, so plumes blow low across the landscape instead of straight up
-  const WIND = { x: 2.8, z: 1.5 };
+  /* Prevailing wind. Everything airborne drifts along this vector: smoke,
+     steam and the ambient wind motes. Magnitude is in TILES travelled over a
+     puff's full life, so a plume from a coal stack streams most of the way
+     across a 40-tile map rather than petering out a couple of tiles downwind —
+     which is the point: you can see whose neighbourhood is downwind of your
+     generation. */
+  const WIND = { x: 26, z: 14 };
+  const WIND_DIR = (() => {                       // unit vector, for the motes
+    const l = Math.hypot(WIND.x, WIND.z);
+    return { x: WIND.x / l, z: WIND.z / l };
+  })();
 
   let battAccMat = null;            // battery teal strips — emissive driven by charge
 
@@ -171,7 +179,11 @@ const R3D = (() => {
     return place(new THREE.IcosahedronGeometry(r, 1), m, loc);
   }
   function uvsphere(loc, r, m, scale) {
-    const mesh = place(new THREE.SphereGeometry(r, 20, 14), m, loc);
+    // 20x14 segments (~560 tris) was far more than this needs: the frame is
+    // rendered at 1/PIXEL_SCALE and upscaled with nearest-neighbour, so the
+    // extra bands are never resolvable. 12x8 (~190 tris) looks identical and
+    // pays for the much longer smoke trails below.
+    const mesh = place(new THREE.SphereGeometry(r, 12, 8), m, loc);
     if (scale) mesh.scale.set(scale[0], scale[2], scale[1]);
     return mesh;
   }
@@ -430,35 +442,64 @@ const R3D = (() => {
     tagPuff(uvsphere([-0.56, 0.20, 0.97], 0.075, smoke), 0);
     tagPuff(uvsphere([-0.51, 0.23, 1.07], 0.058, smoke), 1);
   }
+  /* Hyperscale data centre: a 3x3 footprint that is deliberately LOW and wide.
+     Real ones are single-storey sheds covering tens of acres, not towers — the
+     old model was a 2x2 block taller than the apartments around it, which read
+     as an office. Two long halls separated by a service corridor, a substation
+     yard on one side (these things arrive with their own switchgear), and a
+     roof packed with cooling units. */
   function b_datacenter(rec) {
-    const pad = mat(CONCRETE, { rough: 0.8 }), body = mat('#eceef2', { rough: 0.55 }),
-      base = mat('#3c4654', { rough: 0.6 }), roof = mat('#c9ced6', { rough: 0.6 }),
+    const pad = mat('#b9bcc0', { rough: 0.85 }), body = mat('#e7eaee', { rough: 0.6 }),
+      base = mat('#39424e', { rough: 0.6 }), roof = mat('#b9c0c9', { rough: 0.7 }),
       louv = mat('#9aa3b0', { rough: 0.45, metal: 0.3 }),
       glass = mat('#5b9bd4', { rough: 0.15, emit: '#5b9bd4', emitStr: 0.35, unique: true }),
       acc = mat('#2e6fd0', { emit: '#2e6fd0', emitStr: 0.25, unique: true }),
-      unit = mat('#aeb6c2', { rough: 0.5, metal: 0.3 }), fan = mat('#4a525e', { rough: 0.4, metal: 0.3 });
-    box([0, 0, 0.03], [1.95, 1.9, 0.06], pad);
-    box([0.05, 0.10, 0.44], [1.70, 1.50, 0.72], body);
-    box([0.05, 0.10, 0.135], [1.72, 1.52, 0.19], base);
-    box([0.05, 0.10, 0.82], [1.76, 1.56, 0.06], roof);
-    for (const fx of [-0.55, -0.33, -0.11, 0.11, 0.33, 0.55])
-      box([0.05 + fx, -0.655, 0.50], [0.05, 0.025, 0.50], louv);
-    box([0.05, -0.655, 0.765], [1.55, 0.02, 0.045], acc);
-    box([0.905, 0.10, 0.62], [0.02, 0.30, 0.16], acc);
-    for (const sz of [0.30, 0.40, 0.50]) box([0.905, 0.50, sz], [0.02, 0.34, 0.045], fan);
-    box([-0.52, -0.80, 0.21], [0.50, 0.32, 0.36], body);
-    box([-0.52, -0.80, 0.41], [0.54, 0.36, 0.04], roof);
-    box([-0.52, -0.945, 0.19], [0.40, 0.02, 0.27], glass);
-    box([0.05, 0.50, 0.93], [1.46, 0.42, 0.16], unit);
-    for (const fx of [-0.48, -0.12, 0.24, 0.60])
-      cyl([0.05 + fx - 0.06, 0.50, 1.015], 0.135, 0.05, fan, null, true);
-    cyl([0.05, 0.10, 0.875], 0.03, 1.30, unit, [0, 90, 0], true);
-    // faint heat vapor shimmering off the rooftop cooling fans
+      unit = mat('#aeb6c2', { rough: 0.5, metal: 0.3 }), fan = mat('#4a525e', { rough: 0.4, metal: 0.3 }),
+      trf = mat('#7d8794', { rough: 0.5, metal: 0.35 }), dk = mat(DKSTEEL);
+    const H = 0.46;                       // hall height — low, one storey
+    box([0, 0, 0.03], [2.95, 2.9, 0.06], pad);
+
+    // two long halls running along blender +Y, split by a service corridor
+    for (const hx of [-0.72, 0.72]) {
+      box([hx, 0.05, 0.06 + H / 2], [1.16, 2.30, H], body);
+      box([hx, 0.05, 0.10], [1.20, 2.34, 0.14], base);            // plinth
+      box([hx, 0.05, 0.06 + H + 0.03], [1.24, 2.38, 0.06], roof);  // parapet
+      // louvred intake walls down the long sides
+      for (let i = -4; i <= 4; i++)
+        box([hx - 0.60, 0.05 + i * 0.24, 0.06 + H / 2], [0.03, 0.14, H * 0.72], louv);
+      box([hx, -1.11, 0.06 + H - 0.05], [1.10, 0.02, 0.035], acc);  // logo strip
+      // rooftop cooling units — the visual signature of a hyperscale shed
+      for (let i = -3; i <= 3; i++) {
+        box([hx, 0.05 + i * 0.32, 0.06 + H + 0.13], [0.86, 0.24, 0.14], unit);
+        for (const fx of [-0.24, 0.24])
+          cyl([hx + fx, 0.05 + i * 0.32, 0.06 + H + 0.21], 0.09, 0.04, fan, null, true);
+      }
+    }
+    // service corridor linking the halls
+    box([0, 0.05, 0.06 + H * 0.44], [0.34, 1.70, H * 0.72], base);
+    box([0, 0.05, 0.06 + H * 0.80], [0.38, 1.74, 0.05], roof);
+
+    // substation yard: transformers + bus work, fenced
+    for (const ty of [-0.55, -0.05, 0.45]) {
+      box([-1.34, ty, 0.20], [0.30, 0.34, 0.28], trf);
+      box([-1.34, ty, 0.35], [0.34, 0.38, 0.03], dk);
+      for (const by of [-0.10, 0, 0.10]) cyl([-1.34, ty + by, 0.42], 0.02, 0.11, dk, null, true);
+    }
+    for (let i = -3; i <= 3; i++) cyl([-1.34, i * 0.42, 0.24], 0.015, 0.48, dk, null, true);
+
+    // gatehouse / entrance
+    box([1.30, -1.16, 0.17], [0.42, 0.30, 0.28], body);
+    box([1.30, -1.16, 0.33], [0.46, 0.34, 0.04], roof);
+    box([1.30, -1.31, 0.15], [0.32, 0.02, 0.20], glass);
+
+    // waste heat hazing off the roof — wide and low, matching the footprint
     const vap = mat('#e8ecf1', { rough: 0.95, emit: '#ffffff', emitStr: 0.12 });
-    tagPuff(uvsphere([-0.49, 0.50, 1.12], 0.085, vap, [1, 1, 0.85]), 0);
-    tagPuff(uvsphere([-0.45, 0.54, 1.24], 0.07, vap), 1);
-    tagPuff(uvsphere([0.59, 0.50, 1.14], 0.08, vap, [1, 1, 0.9]), 2);
-    tagPuff(uvsphere([0.63, 0.46, 1.26], 0.065, vap), 3);
+    let i = 0;
+    for (const hx of [-0.72, 0.72]) {
+      tagPuff(uvsphere([hx, -0.35, 0.06 + H + 0.34], 0.13, vap, [1, 1, 0.8]), i++);
+      tagPuff(uvsphere([hx, 0.20, 0.06 + H + 0.30], 0.11, vap, [1, 1, 0.8]), i++);
+      tagPuff(uvsphere([hx, 0.70, 0.06 + H + 0.38], 0.10, vap, [1, 1, 0.8]), i++);
+    }
     rec.winMats.push(glass, acc);
   }
   const HOME_WALLS = ['#e8d8b8', '#d9c6a8', '#c8d4e2', '#e2cdc4', '#d6e0c8'];
@@ -589,6 +630,7 @@ const R3D = (() => {
     GRIDN = gridN;
     boundState = S;
     recs = []; recByBuilding = new Map(); tileInfo = []; lastBlackoutKey = '\0';
+    windMesh = null; windDat = null; windMat = null;   // rebuilt with the world
     if (worldGroup) { scene.remove(worldGroup); disposeGroup(worldGroup); }
     worldGroup = new THREE.Group();
     scene.add(worldGroup);
@@ -655,6 +697,9 @@ const R3D = (() => {
 
     // --- decorations: trees on forest, rocks on mountain ---
     addDecorations(tiles);
+
+    // --- ambient wind motes ---
+    addWind();
 
     // --- hover/placement highlight ---
     hoverMesh = new THREE.Mesh(
@@ -748,6 +793,74 @@ const R3D = (() => {
     return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
   }
 
+  /* --------------------------- wind ------------------------------------
+     Airborne motes streaming along the prevailing wind. Two jobs: they make
+     the wind an on-screen fact rather than a number buried in the wind-farm
+     card, and they tie the smoke plumes to something — the plumes lean the
+     same way the air is visibly moving.
+
+     One InstancedMesh of stretched quads. Each mote rides a scalar 0..1 along
+     a travel line twice the map's width, offset laterally across the wind, so
+     the field covers the board and wraps seamlessly with no per-particle
+     bookkeeping. Unlit, so no shadow or lighting cost. */
+  const WIND_MOTES = 240;
+  let windMesh = null, windDat = null, windMat = null;
+
+  function addWind() {
+    const rnd = seedRand(1337);
+    const g = new THREE.PlaneGeometry(1, 1);
+    windMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff, transparent: true, opacity: 0.30,
+      depthWrite: false, side: THREE.DoubleSide,
+    });
+    windMesh = new THREE.InstancedMesh(g, windMat, WIND_MOTES);
+    windMesh.frustumCulled = false;
+    windMesh.renderOrder = 3;
+    windMesh.castShadow = false; windMesh.receiveShadow = false;
+    windDat = [];
+    for (let i = 0; i < WIND_MOTES; i++) {
+      windDat.push({
+        t: rnd(),                                  // 0..1 along the travel line
+        lat: (rnd() - 0.5) * GRIDN * 1.9,          // offset across the wind
+        y: 0.35 + rnd() * rnd() * 5.0,             // most low, a few high
+        len: 0.5 + rnd() * 1.9,                    // streak length
+        thin: 0.035 + rnd() * 0.05,
+        spd: 0.75 + rnd() * 0.7,                   // per-mote speed variance
+        bob: rnd() * Math.PI * 2,
+      });
+    }
+    worldGroup.add(windMesh);
+  }
+
+  const _wq = new THREE.Quaternion(), _wv = new THREE.Vector3(),
+        _ws = new THREE.Vector3(), _wm = new THREE.Matrix4();
+  function updateWind(S, day) {
+    if (!windMesh) return;
+    // windier cities push more air past you; calm ones barely stir
+    const gust = 0.75 + 0.45 * ((S.city && S.city.windMult) || 1);
+    const L = GRIDN * 2.0;
+    // lie the quad flat-ish and yaw it along the wind so it reads as a streak
+    const yaw = Math.atan2(WIND_DIR.x, WIND_DIR.z);
+    _wq.setFromEuler(new THREE.Euler(-Math.PI / 2.35, yaw, 0, 'YXZ'));
+    for (let i = 0; i < WIND_MOTES; i++) {
+      const d = windDat[i];
+      const t = fract(d.t + animTime * 0.055 * d.spd * gust);
+      const along = t * L - L / 2;
+      const x = WIND_DIR.x * along - WIND_DIR.z * d.lat;
+      const z = WIND_DIR.z * along + WIND_DIR.x * d.lat;
+      const y = d.y + Math.sin(animTime * 1.7 * d.spd + d.bob) * 0.16;
+      // fade in and out at the ends of the run so nothing pops at the wrap
+      const fade = Math.min(1, Math.min(t * 7, (1 - t) * 7));
+      _wv.set(x, y, z);
+      _ws.set(d.len * (0.5 + 0.5 * fade), d.thin, 1);
+      _wm.compose(_wv, _wq, _ws);
+      windMesh.setMatrixAt(i, _wm);
+    }
+    windMesh.instanceMatrix.needsUpdate = true;
+    // barely there in daylight, a touch brighter against the night sky
+    windMat.opacity = 0.10 + 0.16 * (1 - day);
+  }
+
   /* --------------------------- buildings ------------------------------ */
   function addBuilding(S, b) {
     if (S !== boundState || !worldGroup) return;     // world not built (yet) for this state
@@ -761,9 +874,12 @@ const R3D = (() => {
     const seed = ((b.col * 73856093) ^ (b.row * 19349663)) >>> 0;
     builder(rec, seed);
     G = null; CURREC = null;
-    // densify smoke/steam into fuller plumes: clone each emitter a couple of
-    // times at staggered phases so the drifting trail reads as continuous
-    const COPIES = 3, basePuffs = rec.puffs.slice();
+    // Densify smoke/steam into fuller plumes: clone each emitter at staggered
+    // phases so the drifting trail reads as continuous. The trail now runs most
+    // of the way across the map, so it needs more links in the chain to avoid
+    // looking like a dotted line — affordable because the puff sphere dropped
+    // from ~560 to ~190 triangles.
+    const COPIES = 7, basePuffs = rec.puffs.slice();
     for (const p of basePuffs) for (let k = 1; k < COPIES; k++) {
       const m = p.mesh.clone();        // shares geometry + material (cheap)
       rec.group.add(m);
@@ -909,18 +1025,22 @@ const R3D = (() => {
       else if (rec.group.scale.x !== 1) rec.group.scale.set(1, 1, 1);
       if (rec.rotor) rec.rotor.rotation.z = -animTime * 2.1;
       for (const p of rec.puffs) {
-        const ph = fract(animTime * 0.16 + p.phase);
-        // gentle rise + accelerating downwind drift -> plume blows low across
-        // the landscape rather than straight up
+        const ph = fract(animTime * 0.055 + p.phase);   // slower: a long life downwind
+        /* Drift is close to LINEAR in age now (a slight ease at birth only).
+           The old ph*ph curve meant a puff spent most of its life still near the
+           stack and only shot away at the end; linear travel makes the plume a
+           continuous ribbon streaming across the map. Rise tapers off with
+           sqrt(ph) so the smoke flattens out and lies over the landscape
+           instead of climbing out of frame. */
+        const travel = ph * (0.22 + 0.78 * ph);          // ~linear, soft start
         p.mesh.position.set(
-          p.baseX + WIND.x * ph * ph,
-          p.baseY + 1.05 * ph,
-          p.baseZ + WIND.z * ph * ph);
-        // born small at the stack, billow outward, and stay full-bodied far
-        // downwind — only a quick fade-in at birth and a soft fade right at the
-        // tail, so the plume lingers across the landscape instead of decaying
-        const env = Math.min(1, Math.min(ph * 6, (1 - ph) * 2.2));
-        const sc = env * (0.55 + 1.5 * ph);
+          p.baseX + WIND.x * travel,
+          p.baseY + 3.2 * Math.sqrt(ph),
+          p.baseZ + WIND.z * travel);
+        // born small at the stack, billow outward, and thin out only at the very
+        // end of the run so the trail stays readable right across the map
+        const env = Math.min(1, Math.min(ph * 8, (1 - ph) * 3.5));
+        const sc = env * (0.5 + 3.4 * ph);               // keeps spreading downwind
         p.mesh.scale.set(p.baseS.x * sc, p.baseS.y * sc, p.baseS.z * sc);
       }
       // window glow
@@ -932,6 +1052,8 @@ const R3D = (() => {
     }
     // battery teal strips brighten with state-of-charge (dim when near empty)
     if (battAccMat) battAccMat.emissiveIntensity = 0.15 + 1.35 * (S.batterySoC || 0);
+
+    updateWind(S, day);
 
     // blackout tile dimming (only rewrite colors when the set changes)
     const bk = (S.blackout ? 1 : 0) + ':' + [...S.blackoutSet].join(',');

@@ -107,7 +107,12 @@ const pct = v => (v * 100).toFixed(1) + '%';
 /* Run a city forward `years` in-game years at a fixed timestep, optionally
    applying a per-year strategy callback. Returns a per-year ledger. */
 function simulate(api, cityKey, years, opts = {}) {
-  const { onYear = null, dt = 1 / 30, price = null } = opts;
+  const { onYear = null, dt = 1 / 30, price = null, seed = 0x2f6e2b1 } = opts;
+  // Every city draws from one shared RNG stream, so without this a change to
+  // one city's deadline silently shifts the dice for every city after it and
+  // unrelated checks flip. Reseed per run: each city is then independent and a
+  // failure means that city actually regressed.
+  if (api.reseed) api.reseed(seed);
   api.S = api.newState(cityKey);
   const S = api.S;
   if (price != null) S.price = price;
@@ -139,6 +144,7 @@ const CITY_KEYS = Object.keys(api.CITIES);
 console.log('Startup:');
 const startShare = {};
 for (const key of CITY_KEYS) {
+  if (api.reseed) api.reseed(0x2f6e2b1);
   const S = api.newState(key);
   api.recalcGeneration(S);
   const d = api.currentDemand(S).d;
@@ -220,6 +226,7 @@ console.log('\nRenewable-metric integrity:');
    Build out renewables with an unlimited budget and confirm the win fires. */
 console.log('\nWin reachability (sandbox budget):');
 for (const key of CITY_KEYS) {
+  if (api.reseed) api.reseed(0x2f6e2b1);
   api.S = api.newState(key);
   const S = api.S;
   S.dev.noBankrupt = true; S.dev.freeBuild = true;
@@ -297,14 +304,21 @@ function greedyPlayer(api, S) {
   // Storage is what actually lets a solar-heavy grid retire fossil, because
   // solar output is zero at night. Keep enough firm capacity + storage to cover
   // the dark hours before buying more panels.
+  /* Now that the renewable share is measured on delivered ENERGY, solar alone
+     cannot win: it contributes nothing for roughly half of every year. A
+     competent player answers the night with firm generation and storage, so
+     that is what this models — spend on geothermal and batteries while the
+     night is short of cover, and only then add panels for the daytime share. */
   const firm = firmRenewable(api, S);
   const nightGap = Math.max(0, S.demand * 1.1 - firm);
   const stored = S.batteryStore || 0;
-  if (stored < nightGap * 0.6 && S.budget > api.PLANTS.battery.build * 2) {
-    buy(api, S, 'battery', 4);
+  if (nightGap > 0) {
+    if (stored < nightGap * 0.6 && S.budget > api.PLANTS.battery.build * 2) {
+      buy(api, S, 'battery', 4);
+    }
+    if (S.city.key !== 'seattle') buy(api, S, 'geothermal', 5);   // firm, round-the-clock
   }
   buy(api, S, best, 6);
-  if(S.city.key !== 'seattle') buy(api, S, 'geothermal', 2);   // firm, non-solar
   api.recalcGeneration(S);
 
   // Retire fossil once firm renewables plus storage can carry the night.
@@ -347,6 +361,7 @@ console.log('\nCapital required vs available:');
   for (const key of CITY_KEYS) {
     const city = api.CITIES[key];
     // (a) cost of a winning build-out, with money removed as a constraint
+    if (api.reseed) api.reseed(0x2f6e2b1);
     api.S = api.newState(key);
     const Sw = api.S;
     Sw.dev.noBankrupt = true;
@@ -393,6 +408,7 @@ console.log('\nDemolish-to-win exploit:');
 for (const key of CITY_KEYS) {
   let wonInstantly = false, detail = '';
   for (const t0 of [0, 0.15, 0.30, 0.45]) {     // solar output changes the outcome
+    if (api.reseed) api.reseed(0x2f6e2b1);
     api.S = api.newState(key);
     const S = api.S;
     S.time = t0 * api.YEAR_SECONDS;
@@ -416,6 +432,7 @@ for (const key of CITY_KEYS) {
 console.log('\nSave / restore round-trip:');
 for (const key of ['reno', 'nyc', 'seattle']) {
   // play a while so there is real state to lose: growth, policies, new plants
+  if (api.reseed) api.reseed(0x2f6e2b1);
   api.S = api.newState(key);
   const A = api.S;
   for (let i = 0; i < api.YEAR_SECONDS * 30 * 4; i++) api.update(1 / 30);

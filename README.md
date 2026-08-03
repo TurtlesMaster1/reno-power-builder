@@ -80,8 +80,8 @@ Each city has a renewable target and a deadline:
 | Reno, NV | 60% | 15 | Nevada's RPS — 50% by 2030 |
 | New York City, NY | 70% | 20 | NY CLCPA — 70% renewable by 2030 |
 | Seattle, WA | 96% | 15 | WA CETA — 100% clean by 2045 |
-| Los Angeles, CA | 55% | 15 | CA SB100 — 60% RPS by 2030 |
-| San Francisco, CA | 80% | 14 | CA SB100 |
+| Los Angeles, CA | 55% | 17 | CA SB100 — 60% RPS by 2030 |
+| San Francisco, CA | 80% | 16 | CA SB100 |
 
 Two things make the target harder than it looks.
 

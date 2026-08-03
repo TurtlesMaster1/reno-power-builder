@@ -51,7 +51,7 @@ const PLANTS = {
 const SPRITES = {
   home:       { h:42,  color:'#c98a5a', size:1 },
   apartment:  { h:92,  color:'#b07a52', size:1 },
-  datacenter: { h:110, color:'#5566aa', size:2 },
+  datacenter: { h:70,  color:'#5566aa', size:3 },   // low, wide hyperscale shed
 };
 
 /* ----------------------------- TILE COLORS (minimap) ------------------- */
@@ -106,7 +106,7 @@ const CITIES = {
     generation:{ natural_gas:50_000_000, solar:18_000_000, wind:6_000_000, nuclear:4_000_000, geothermal:2_000_000, hydro:3_000_000 },
     homes_start:1_500_000, r_homes:0.025, dc_start:22, r_dc:0.035, mwh_home:8, mwh_dc:220_000,
     baseline:0.25, morale_start:68, budget:80e6,
-    target:0.55, year_target:15, solarMult:1.3, windMult:1.0,
+    target:0.55, year_target:17, solarMult:1.3, windMult:1.0,
     win:"LA delivered 55% of its electricity from renewables — clearing California's SB100 milestone by turning sunshine into the backbone of the grid.",
   },
   sf: {
@@ -114,7 +114,7 @@ const CITIES = {
     generation:{ natural_gas:12_000_000, hydro:8_000_000, solar:4_000_000, wind:3_000_000, geothermal:1_000_000 },
     homes_start:420_000, r_homes:0.015, dc_start:18, r_dc:0.030, mwh_home:7, mwh_dc:180_000,
     baseline:0.27, morale_start:66, budget:65e6,
-    target:0.80, year_target:14, solarMult:0.70, windMult:1.40,
+    target:0.80, year_target:16, solarMult:0.70, windMult:1.40,
     win:"Fog City delivered 80% of its power from renewables, riding the Bay's wind and the Sierra's water.",
   },
 };
@@ -540,6 +540,11 @@ function siteScore(s, col, row, size, group){
     if(t.type==='forest') sc += 1;
     if(t.type==='desert') sc -= 2;
     if(t.type==='mountain') sc -= 3;
+    // compact growth: the further from the built-up area, the less attractive.
+    // Without this the city seeds detached colonies wherever terrain happens to
+    // score well, which is not how a town spreads.
+    const hc = housingCentre(s);
+    sc -= Math.hypot(col-hc.col, row-hc.row) * 0.55;
   } else if(group==='dc'){
     sc -= Math.max(0, 3-wd);             // waterfront is wasted on a windowless box
     if(t.type==='industrial') sc += 4;   // cheap pre-zoned land
@@ -554,6 +559,83 @@ function siteScore(s, col, row, size, group){
   }
   return sc;
 }
+/* ----------------------------- URBAN FORM -------------------------------
+   Cities do not grow by dropping a house on whichever free tile scores best
+   in isolation — which is what the plain cluster score did, giving a spongy
+   blob with holes in it. Three extra signals shape the growth instead:
+
+     centre   a running centroid of existing housing, so development stays
+              compact and pushes outward from the built-up area rather than
+              starting new colonies across the valley
+     align    a bonus for continuing an existing row, which produces street
+              frontage and block edges instead of amorphous clumps
+     density  what gets built is decided by where it is — apartments in the
+              dense middle, detached houses out at the fringe — instead of a
+              flat 30% coin flip everywhere                                */
+function housingCentre(s){
+  if(s._hcAt === s.buildings.length && s._hc) return s._hc;
+  let n=0, cx=0, cy=0;
+  for(const b of s.buildings){
+    if(b.kind!=='home' && b.kind!=='apartment') continue;
+    cx+=b.col; cy+=b.row; n++;
+  }
+  s._hc = n ? {col:cx/n, row:cy/n, n} : {col:GRID/2, row:GRID/2, n:0};
+  s._hcAt = s.buildings.length;
+  return s._hc;
+}
+// reward continuing a straight run of the same kind — this is what turns
+// clusters into blocks with readable street edges
+function alignScore(s, col, row, group){
+  let a=0;
+  for(const [dc,dr] of [[1,0],[-1,0],[0,1],[0,-1]]){
+    const t1=s.tiles[row+dr] && s.tiles[row+dr][col+dc];
+    if(!(t1 && t1.bgroup===group)) continue;
+    a += 1.3;
+    const t2=s.tiles[row+dr*2] && s.tiles[row+dr*2][col+dc*2];
+    if(t2 && t2.bgroup===group) a += 0.9;      // three in a line reads as a street
+  }
+  return a;
+}
+// What kind of housing belongs here: dense core, detached edge.
+function houseKindFor(s, col, row){
+  const t = s.tiles[row][col];
+  if(t.type==='urban-dense') return 'apartment';
+  const hc = housingCentre(s);
+  const d = Math.hypot(col-hc.col, row-hc.row);
+  // clusterScore over a 5x5 window tops out around 24, so it has to be
+  // normalised — weighted raw it saturated the probability and produced a city
+  // that was 95% apartments everywhere, fringe included.
+  const near = clusterScore(s, col, row, 1, 'house', 2) / 24;   // 0..1
+  let p = clamp(0.30 - d*0.050 + near*0.62, 0.02, 0.92);
+  if(t.type==='urban-medium') p *= 1.20;
+  else if(t.type==='suburban') p *= 0.40;                  // suburbs stay low-rise
+  else if(t.type==='grass' || t.type==='desert') p *= 0.55;
+  return Math.random() < p ? 'apartment' : 'home';
+}
+/* Once the fringe runs out of room a real city builds UP, not further out.
+   Converts detached homes in the densest, most central blocks into apartments
+   so demand growth keeps showing on the map after the land is gone. */
+function densifyCore(s, n){
+  const hc = housingCentre(s);
+  const cands = [];
+  for(const b of s.buildings){
+    if(b.kind!=='home' || b.rooftop) continue;             // keep upgraded roofs
+    const d = Math.hypot(b.col-hc.col, b.row-hc.row);
+    const near = clusterScore(s, b.col, b.row, 1, 'house', 2);
+    if(near < 5) continue;                                 // only real blocks densify
+    cands.push({b, score: near - d*0.7});
+  }
+  if(!cands.length) return 0;
+  cands.sort((x,y)=>y.score-x.score);
+  let done=0;
+  for(const c of cands.slice(0, n)){
+    c.b.kind = 'apartment';
+    R3D.refreshBuilding(s, c.b);
+    done++;
+  }
+  return done;
+}
+
 // Find a buildable footprint that (a) keeps clear of the opposite zone,
 // (b) prefers to sit beside same-kind buildings, and (c) weighs site
 // desirability (water views, terrain, grid access). Relaxes the keep-out
@@ -566,7 +648,11 @@ function findZonedSpot(s, p, group){
       for(let col=0; col<GRID-p.size+1; col++){
         if(!footprintFree(s,col,row,p.size,p)) continue;
         if(avoidR>0 && !zoneClear(s,col,row,p.size,myZone,avoidR)) continue;
+        // Street frontage is a residential idea: houses line up along a road,
+        // power plants are sited by resource and grid access. Applying it to
+        // plants as well just shuffled where generation landed for no gain.
         const score = clusterScore(s,col,row,p.size,group,2)*2
+                    + (group==='house' ? alignScore(s,col,row,group) : 0)
                     + siteScore(s,col,row,p.size,group);
         cands.push({col,row,score});
       }
@@ -625,8 +711,7 @@ function seedStartingHomes(s, n){
   for(let i=0;i<n;i++){
     const spot = findZonedSpot(s, {size:1}, 'house');
     if(!spot) break;
-    const kind = (s.tiles[spot.row][spot.col].type==='urban-dense'||Math.random()<0.3)?'apartment':'home';
-    const b = placeBuildingObj(s, spot.col, spot.row, kind, null);
+    const b = placeBuildingObj(s, spot.col, spot.row, houseKindFor(s, spot.col, spot.row), null);
     b.scale = 1;   // already built — no pop-in
   }
 }
@@ -809,14 +894,17 @@ function spawnGrowth(dem){
   const wantHomes = Math.min(300, Math.floor((dem.homes/c.homes_start - 1)*140));
   while(S.homeSprites < wantHomes){
     const spot = findZonedSpot(S, {size:1, tiles:['suburban','urban-medium','urban-dense','grass']}, 'house');
-    if(!spot) break;
-    const kind = (S.tiles[spot.row][spot.col].type==='urban-dense'||Math.random()<0.3)?'apartment':'home';
-    placeBuildingObj(S, spot.col, spot.row, kind, null);
+    if(!spot){
+      // No room left on the fringe — the city builds up instead of out.
+      if(densifyCore(S, Math.min(4, wantHomes - S.homeSprites))) S.homeSprites++;
+      break;
+    }
+    placeBuildingObj(S, spot.col, spot.row, houseKindFor(S, spot.col, spot.row), null);
     S.homeSprites++;
   }
   const wantDC = Math.floor(dem.dcs) - c.dc_start;
   while(S.dcSprites < wantDC){
-    const spot = findZonedSpot(S, {size:2, tiles:['industrial','grass','suburban']}, 'dc');
+    const spot = findZonedSpot(S, {size:3, tiles:['industrial','grass','suburban']}, 'dc');
     if(!spot) break;
     placeBuildingObj(S, spot.col, spot.row, 'datacenter', null);
     S.dcSprites++;
@@ -1760,12 +1848,11 @@ function toggleDev(force){
 function devSpawnHome(){
   const spot=findZonedSpot(S,{size:1,tiles:['suburban','urban-medium','urban-dense','grass']},'house');
   if(!spot){ log('No open tile to spawn a home.','warn'); return; }
-  const kind=(S.tiles[spot.row][spot.col].type==='urban-dense'||Math.random()<0.3)?'apartment':'home';
-  placeBuildingObj(S,spot.col,spot.row,kind,null); S.homeSprites++;
+  placeBuildingObj(S,spot.col,spot.row,houseKindFor(S,spot.col,spot.row),null); S.homeSprites++;
 }
 function devSpawnDC(){
-  const spot=findZonedSpot(S,{size:2,tiles:['industrial','grass','suburban']},'dc');
-  if(!spot){ log('No 2×2 open area to spawn a data center.','warn'); return; }
+  const spot=findZonedSpot(S,{size:3,tiles:['industrial','grass','suburban']},'dc');
+  if(!spot){ log('No 3×3 open area to spawn a data center.','warn'); return; }
   placeBuildingObj(S,spot.col,spot.row,'datacenter',null); S.dcSprites++;
   log('Developer spawned a data center.','warn');
 }
