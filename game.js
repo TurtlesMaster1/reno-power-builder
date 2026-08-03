@@ -16,10 +16,14 @@ const YEAR_SECONDS = 18;          // one in-game year (one day/night cycle)
    Raising these makes the game more forgiving; lowering them makes the price
    slider matter more and brings the bankruptcy lose-condition into reach.
    Measured with tools/simtest.mjs (Reno, do nothing, baseline price):
-       1.32 / $6M  -> budget $50M -> $454M by yr 11   (money never binds)
-       1.12 / $2M  -> budget $50M -> $150M by yr 11   (buildout affordable, tight)
-       1.00 / $0M  -> bankrupt around yr 6            (unwinnable without a rate rise) */
-const REVENUE_MARGIN = 1.12;
+   Swept against the share a competent build-out can actually reach by the
+   deadline (tools/simtest.mjs reports this):
+       1.12 -> reno 52%  nyc 42%  la 30%  sf 57%   (targets unreachable)
+       1.50 -> reno 62%  nyc 78%  la 46%  sf 100%
+       1.80 -> reno 67%  nyc 80%  la 57%  sf 100%  (chosen: targets reachable,
+                                                    money still binds)
+       2.80 -> reno 77%  nyc 79%  la 70%  sf 100%  (diminishing returns) */
+const REVENUE_MARGIN = 1.8;
 const REVENUE_FLOOR  = 2e6;
 
 // Consecutive blackout-free years the renewable target must be held to win.
@@ -78,8 +82,8 @@ const CITIES = {
     generation:{ natural_gas:19_250_000, solar:7_000_000, geothermal:4_200_000, wind:1_400_000, hydro:1_050_000, coal:1_050_000, other:1_050_000 },
     homes_start:180_000, r_homes:0.060, dc_start:3, r_dc:0.075, mwh_home:12, mwh_dc:250_000,
     baseline:0.12, morale_start:70, budget:50e6,
-    target:0.85, year_target:15, solarMult:1.15, windMult:1.0,
-    win:"Reno's grid hit 85% renewable — the sky above the Biggest Little City is the clearest in decades.",
+    target:0.60, year_target:15, solarMult:1.15, windMult:1.0,
+    win:"Reno's grid delivered 60% of its electricity from renewables — past Nevada's 50%-by-2030 standard, and the sky above the Biggest Little City is the clearest in decades.",
   },
   nyc: {
     key:'nyc', name:'New York City, NY', sub:'The City That Never Stops Using Power',
@@ -87,31 +91,31 @@ const CITIES = {
     homes_start:3_400_000, r_homes:0.020, dc_start:45, r_dc:0.030, mwh_home:6, mwh_dc:200_000,
     baseline:0.21, morale_start:65, budget:90e6,
     target:0.70, year_target:20, solarMult:0.9, windMult:1.0,
-    win:"New York reached 70% renewable — a feat for the densest grid in America.",
+    win:"New York delivered 70% of its power from renewables — the CLCPA target, met on the densest grid in America.",
   },
   seattle: {
     key:'seattle', name:'Seattle, WA', sub:'The Emerald City',
     generation:{ hydro:16_000_000, natural_gas:1_500_000, wind:500_000, solar:200_000 },
     homes_start:380_000, r_homes:0.040, dc_start:15, r_dc:0.080, mwh_home:10, mwh_dc:210_000,
     baseline:0.10, morale_start:75, budget:55e6,
-    target:0.98, year_target:15, solarMult:0.55, windMult:1.25,
-    win:"Seattle stayed 98% clean through the data-center boom. The Emerald City lives up to its name.",
+    target:0.96, year_target:15, solarMult:0.55, windMult:1.25,
+    win:"Seattle stayed 96% clean through the data-center boom. The Emerald City lives up to its name.",
   },
   la: {
     key:'la', name:'Los Angeles, CA', sub:'City of Angels (and Sunshine)',
     generation:{ natural_gas:50_000_000, solar:18_000_000, wind:6_000_000, nuclear:4_000_000, geothermal:2_000_000, hydro:3_000_000 },
     homes_start:1_500_000, r_homes:0.025, dc_start:22, r_dc:0.035, mwh_home:8, mwh_dc:220_000,
     baseline:0.25, morale_start:68, budget:80e6,
-    target:0.80, year_target:15, solarMult:1.3, windMult:1.0,
-    win:"LA hit 80% renewable, turning its abundant sunshine into the backbone of the grid.",
+    target:0.55, year_target:15, solarMult:1.3, windMult:1.0,
+    win:"LA delivered 55% of its electricity from renewables — clearing California's SB100 milestone by turning sunshine into the backbone of the grid.",
   },
   sf: {
     key:'sf', name:'San Francisco, CA', sub:'Fog City',
     generation:{ natural_gas:12_000_000, hydro:8_000_000, solar:4_000_000, wind:3_000_000, geothermal:1_000_000 },
     homes_start:420_000, r_homes:0.015, dc_start:18, r_dc:0.030, mwh_home:7, mwh_dc:180_000,
     baseline:0.27, morale_start:66, budget:65e6,
-    target:0.90, year_target:12, solarMult:0.70, windMult:1.40,
-    win:"Fog City reached 90% renewable, riding the Bay's wind and the Sierra's water.",
+    target:0.80, year_target:14, solarMult:0.70, windMult:1.40,
+    win:"Fog City delivered 80% of its power from renewables, riding the Bay's wind and the Sierra's water.",
   },
 };
 // Difficulty hint for cards. Stored as a count rather than a "★★☆" string: the
@@ -145,6 +149,8 @@ function newState(cityKey){
     gen:0, renewGen:0, cleanGen:0, demand:0, co2:0, served:1, deficitPct:0, renewPct:0,
     blackoutTimer:0, blackoutSet:new Set(), blackout:false,
     yrSold:0, yrHours:0,        // energy actually billed this year (see yearEnd)
+    yrGen:0, yrRenew:0,         // energy generated / renewable share, this year
+    yearRenewShare:0,           // last completed year's renewable share
     targetHeldYears:0,          // consecutive clean years at/above the target
     homeSprites:0, dcSprites:0, dcRate:c.r_dc, homeRate:c.r_homes,
     homesNow:c.homes_start, dcsNow:c.dc_start, blackoutYear:0,
@@ -644,13 +650,10 @@ function recalcGeneration(s, tOverride){
   const t = tOverride!=null ? tOverride : (s.time/YEAR_SECONDS)%1;
   const solarMult = getSolarMult(t) * s.city.solarMult;
   let gen=0, renew=0, clean=0, co2=0, battery=0;
-  let capTot=0, capRenew=0;   // nameplate-based mix (stable; drives HUD % + win)
   for(const b of s.buildings){
     if(b.rooftop){            // houses upgraded with rooftop solar panels
-      const rp = PLANTS.rooftop;
-      const out = rp.cap * solarMult;
+      const out = PLANTS.rooftop.cap * solarMult;
       gen += out; renew += out; clean += out;
-      capTot += rp.cap * s.city.solarMult; capRenew += rp.cap * s.city.solarMult;
     }
     if(b.kind!=='plant') continue;
     const p = PLANTS[b.plant];
@@ -662,27 +665,31 @@ function recalcGeneration(s, tOverride){
     if(RENEW_SOURCES.has(b.plant)) renew += out;
     if(p.co2===0) clean += out;
     co2 += p.co2 * b.capRatio;
-    // nameplate (full-output) capacity for the renewable-mix metric
-    let nameplate = b.cap;
-    if(p.solar) nameplate *= s.city.solarMult; else if(p.wind) nameplate *= s.city.windMult;
-    capTot += nameplate;
-    if(RENEW_SOURCES.has(b.plant)) capRenew += nameplate;
   }
   // off-map fixed
   gen += s.offmap.gen; renew += s.offmap.renewGen; co2 += s.offmap.co2;
   clean += s.offmap.renewGen;
-  capTot += s.offmap.gen; capRenew += s.offmap.renewGen;
   // battery dispatches on demand: it covers exactly the shortfall the rest of
   // the grid leaves, for as long as charge remains. Depletion (tracked as real
   // energy in update()) is the only limit — no blackouts above 0% charge.
   const soc = s.batterySoC!=null ? s.batterySoC : 1;
   const batt = (battery>0 && soc>0) ? Math.max(0, s.demand - gen) : 0;
   gen += batt; renew += batt; clean += batt;
-  capTot += battery; capRenew += battery;
   s.batteryDispatch = batt;
   s.batteryStore = battery;        // total storage capacity (for the SoC meter)
   s.gen=gen; s.renewGen=renew; s.cleanGen=clean; s.co2=co2;
-  s.renewPct = capTot>0 ? capRenew/capTot : 0;
+  /* Renewable share is measured as a share of the energy the grid is ACTUALLY
+     producing right now, not as a share of nameplate plate capacity.
+
+     The nameplate version was the root of four separate defects: solar counted
+     at full output at midnight, so the meter contradicted the darkened sky the
+     game is built around; batteries added their storage to both sides of the
+     ratio and mathematically inflated it; demolishing a fossil plant shrank the
+     denominator so the share leapt without a clean megawatt being built (the
+     ten-second win); and efficiency policies, which are supposed to be a real
+     lever, could not move it at all. Measuring delivered energy makes storage
+     and firm capacity matter, which is the actual lesson. */
+  s.renewPct = gen>0 ? renew/gen : 0;
 }
 function currentDemand(s){
   // homesNow/dcsNow compound incrementally in update(), so rate changes (price,
@@ -737,7 +744,12 @@ function update(dt){
   // zero, so a solar-heavy grid would look like it sold nothing all year.
   { const yf = eff/YEAR_SECONDS;
     S.yrSold  += Math.min(S.gen, S.demand) * yf;
-    S.yrHours += yf; }
+    S.yrHours += yf;
+    // and the renewable share of it, so the win is judged on the whole year
+    // rather than on whatever the meter happened to read at the year boundary
+    // (which always lands at midnight, where solar output is zero)
+    S.yrGen   += S.gen * yf;
+    S.yrRenew += S.renewGen * yf; }
   let deficit = (S.demand - S.gen)/Math.max(1,S.demand);
   deficit = Math.max(0, deficit - S.peakShave);   // demand-response buffer
   S.deficitPct = deficit;
@@ -779,7 +791,7 @@ function update(dt){
   // loss, and nothing telling the player the goal was already out of reach.
   else if(!S.won && S.year > S.city.year_target){
     return gameOver(false,
-      `DEADLINE MISSED: ${S.city.name} reached ${Math.round(S.renewPct*100)}% renewable by `
+      `DEADLINE MISSED: ${S.city.name} averaged ${Math.round((S.yearRenewShare||S.renewPct)*100)}% renewable by `
       + `Year ${S.city.year_target} — short of the ${Math.round(S.city.target*100)}% target.`);
   }
 }
@@ -821,12 +833,15 @@ function yearEnd(){
   // Progress toward the win: the target has to be held on a grid that stayed up
   // all year. A year with any blackout resets the streak, so capacity you cannot
   // actually dispatch after dark never counts toward the goal.
-  const heldThisYear = S.renewPct >= S.city.target && outage === 0;
+  S.yearRenewShare = S.yrGen>0 ? S.yrRenew/S.yrGen : S.renewPct;
+  const share = S.yearRenewShare;
+  S.yrGen = 0; S.yrRenew = 0;
+  const heldThisYear = share >= S.city.target && outage === 0;
   S.targetHeldYears = heldThisYear ? S.targetHeldYears + 1 : 0;
   if(heldThisYear && S.targetHeldYears < WIN_HOLD_YEARS)
     log(`Target held for ${S.targetHeldYears} of ${WIN_HOLD_YEARS} years — keep the grid clean and stable.`, 'good');
-  else if(!heldThisYear && S.renewPct >= S.city.target && outage > 0)
-    log(`${Math.round(S.renewPct*100)}% renewable, but blackouts this year reset your streak.`, 'bad');
+  else if(!heldThisYear && share >= S.city.target && outage > 0)
+    log(`${Math.round(share*100)}% renewable across the year, but blackouts reset your streak.`, 'bad');
   if(!S.dev.homeFreeze){
     let r = S.city.r_homes;
     r -= (S.price - S.city.baseline) * 0.15;   // pricey power pushes families away
@@ -875,11 +890,11 @@ function yearEnd(){
   // deadline countdown — the target year used to arrive with no warning at all
   const left = S.city.year_target - S.year;
   if(!S.won && left>=0 && left<=3){
-    const gap = S.city.target - S.renewPct;
-    if(left===0) log(`FINAL YEAR — ${Math.round(S.renewPct*100)}% of the `
+    const gap = S.city.target - (S.yearRenewShare||S.renewPct);
+    if(left===0) log(`FINAL YEAR — ${Math.round((S.yearRenewShare||S.renewPct)*100)}% of the `
       +`${Math.round(S.city.target*100)}% target. This is your last chance.`, 'bad');
     else log(`${left} year${left>1?'s':''} to the deadline — `
-      +`${Math.round(S.renewPct*100)}% of ${Math.round(S.city.target*100)}%`
+      +`${Math.round((S.yearRenewShare||S.renewPct)*100)}% of ${Math.round(S.city.target*100)}%`
       +`${gap>0?`, ${Math.round(gap*100)} points short`:''}.`, gap>0?'warn':'good');
   }
 
@@ -1005,6 +1020,7 @@ function serializeState(s){
     homeSprites:s.homeSprites, dcSprites:s.dcSprites,
     batterySoC:s.batterySoC, blackoutYear:s.blackoutYear,
     bankruptYears:s.bankruptYears, targetHeldYears:s.targetHeldYears,
+    yearRenewShare:s.yearRenewShare,
     peakShave:s.peakShave, moraleBuffer:s.moraleBuffer,
     nuclearUnlocked:s.nuclearUnlocked, coalBanned:s.coalBanned,
     policies:[...s.policies],
@@ -1049,7 +1065,7 @@ function restoreState(d){
   }
   const scalars = ['time','year','speed','budget','morale','price','fuelMult','demandMult',
     'homesNow','dcsNow','homeRate','dcRate','homeSprites','dcSprites','batterySoC',
-    'blackoutYear','bankruptYears','targetHeldYears','peakShave','moraleBuffer','nuclearUnlocked','coalBanned'];
+    'blackoutYear','bankruptYears','targetHeldYears','yearRenewShare','peakShave','moraleBuffer','nuclearUnlocked','coalBanned'];
   for(const k of scalars) if(d[k]!==undefined) s[k]=d[k];
   s.policies = new Set(d.policies||[]);
   recomputePolicyAnnual(s);

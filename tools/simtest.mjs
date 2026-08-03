@@ -63,6 +63,17 @@ function makeContext() {
   const ctx = vm.createContext(win);
   ctx.R3D = R3Dstub;
   ctx.TILE_TEX = {};
+  // The sim calls Math.random() in two places that matter: findZonedSpot picks
+  // among near-equal sites, and yearEnd walks the fuel price. Left alone the
+  // whole suite is flaky — a marginal city wins on one run and loses on the
+  // next. Seed it so a failure is a real regression rather than a dice roll.
+  let seed = 0x2f6e2b1;
+  ctx.Math = Object.create(Math);
+  ctx.Math.random = () => {
+    seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0;
+    return seed / 4294967296;
+  };
+  ctx.__reseed = (s) => { seed = s >>> 0 || 1; };
   return ctx;
 }
 
@@ -75,9 +86,11 @@ function loadGame() {
     ;globalThis.__api = { newState, update, yearEnd, recalcGeneration, currentDemand,
       annualCosts, PLANTS, CITIES, POLICIES, RENEW_SOURCES, YEAR_SECONDS,
       placeBuildingObj, findZonedSpot, bgroupOf, tryPlace, tryDemolish, footprintFree,
-      serializeState, restoreState,
+      serializeState, restoreState, getSolarMult,
       get S(){ return S; }, set S(v){ S = v; } };
+    globalThis.__api.reseed = globalThis.__reseed;
   `, ctx, { filename: 'game.js' });
+  ctx.__api.reseed = ctx.__reseed;
   return ctx.__api;
 }
 
@@ -124,6 +137,7 @@ const CITY_KEYS = Object.keys(api.CITIES);
 
 /* ---- 1. every city boots into a survivable state ---- */
 console.log('Startup:');
+const startShare = {};
 for (const key of CITY_KEYS) {
   const S = api.newState(key);
   api.recalcGeneration(S);
@@ -136,6 +150,7 @@ for (const key of CITY_KEYS) {
   check(`${key}: does not start already at its renewable target`,
     S.renewPct < S.city.target,
     `starts ${pct(S.renewPct)}, target ${pct(S.city.target)}`);
+  startShare[key] = S.renewPct;
 }
 
 /* ---- 2. doing nothing must eventually cost you the city ---- */
@@ -219,10 +234,20 @@ for (const key of CITY_KEYS) {
     api.placeBuildingObj(S, spot.col, spot.row, 'plant', best);
     built++;
   }
-  api.recalcGeneration(S);
+  // Measure the YEAR AVERAGE, not the instant. renewPct is now an energy share,
+  // and this loop starts at t=0 — midnight — where solar output is zero, so
+  // sampling it directly would report a map covered in solar farms as 0% solar.
+  let g = 0, r = 0;
+  for (let i = 0; i < api.YEAR_SECONDS * 30; i++) {
+    api.update(1 / 30);
+    if (S.over) break;
+    const yf = (1 / 30) / api.YEAR_SECONDS;
+    g += S.gen * yf; r += S.renewGen * yf;
+  }
+  const yearShare = g > 0 ? r / g : 0;
   check(`${key}: renewable target is reachable by building ${best}`,
-    S.renewPct >= S.city.target,
-    `reached ${pct(S.renewPct)} with ${built} ${best} plants; target ${pct(S.city.target)}`);
+    yearShare >= S.city.target,
+    `reached ${pct(yearShare)} across the year with ${built} ${best} plants; target ${pct(S.city.target)}`);
 }
 
 /* ---- 5b. a competent player must be able to win, on the real budget ----
@@ -275,10 +300,11 @@ function greedyPlayer(api, S) {
   const firm = firmRenewable(api, S);
   const nightGap = Math.max(0, S.demand * 1.1 - firm);
   const stored = S.batteryStore || 0;
-  if (stored < nightGap * 0.5 && S.budget > api.PLANTS.battery.build * 2) {
-    buy(api, S, 'battery', 3);
+  if (stored < nightGap * 0.6 && S.budget > api.PLANTS.battery.build * 2) {
+    buy(api, S, 'battery', 4);
   }
   buy(api, S, best, 6);
+  if(S.city.key !== 'seattle') buy(api, S, 'geothermal', 2);   // firm, non-solar
   api.recalcGeneration(S);
 
   // Retire fossil once firm renewables plus storage can carry the night.
@@ -294,7 +320,7 @@ function greedyPlayer(api, S) {
   }
 
   // raise the rate if the fund is thin (morale cost is accepted)
-  if (S.budget < S.city.budget * 0.5) S.price = Math.min(0.35, S.price * 1.08);
+  if (S.budget < S.city.budget * 0.6) S.price = Math.min(0.35, S.price * 1.06);
   else if (S.morale < 45) S.price = Math.max(S.city.baseline, S.price * 0.96);
 }
 

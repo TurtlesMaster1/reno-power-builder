@@ -73,10 +73,28 @@ when the tab is hidden, so you can't lose a city while you're reading something 
 
 ### Winning
 
-Reaching the renewable target is not enough on its own — you have to **hold it for three
-consecutive years without a blackout**. Renewable *capacity* is easy to claim on paper;
-capacity you can actually dispatch after sunset is the hard part, and that is the point the
-game is making. Miss the target year and the campaign ends.
+Each city has a renewable target and a deadline:
+
+| City | Target | By year | Modelled on |
+|---|---|---|---|
+| Reno, NV | 60% | 15 | Nevada's RPS — 50% by 2030 |
+| New York City, NY | 70% | 20 | NY CLCPA — 70% renewable by 2030 |
+| Seattle, WA | 96% | 15 | WA CETA — 100% clean by 2045 |
+| Los Angeles, CA | 55% | 15 | CA SB100 — 60% RPS by 2030 |
+| San Francisco, CA | 80% | 14 | CA SB100 |
+
+Two things make the target harder than it looks.
+
+**It is measured as a share of the electricity you actually deliver**, not of the capacity
+you own — the same way a real Renewable Portfolio Standard is written, which is defined
+against retail *sales*. A field of solar panels counts for nothing at midnight. That single
+choice is what makes storage and firm generation matter instead of being optional.
+
+**You have to hold it for three consecutive years with no blackouts.** Hitting the number
+once, on a sunny afternoon, is not running a grid.
+
+Miss the deadline and the campaign ends — the event log counts down the last three years so
+it never arrives as a surprise.
 
 ---
 
