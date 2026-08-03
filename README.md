@@ -122,16 +122,29 @@ the rest of the grid leaves and recharges from daytime surplus at 85% round-trip
 efficiency, so the charge meter is honest and blackouts can only begin once it truly hits
 empty.
 
+**Weather carries the consequences.** A prevailing wind blows from the industrial
+corner back across the residential core, and it moves everything airborne: ambient
+motes make the wind visible, and smoke plumes stream the full width of the map along
+it. You can see which neighbourhoods are downwind of your generation.
+
 **Blackouts are gradual.** A deficit darkens individual neighbourhoods first — visibly,
 on the map, with the window lights going out — and only cascades to a full loss if it
 deepens or persists.
 
 **The city builds itself plausibly.** New buildings aren't scattered at random. A zoning
-pass keeps housing away from industry, pulls same-kind buildings into clusters, and scores
-sites for desirability — families pay for water views and avoid mountains, data centers
-want cheap inland land near existing generation, solar farms prefer desert, wind farms
-prefer ridgelines. The keep-out radius relaxes as land runs short, so growth never
-hard-stalls.
+pass keeps housing away from industry, and sites are scored for desirability — families
+pay for water views and avoid mountains, data centers want cheap inland land near existing
+generation, solar farms prefer desert, wind farms prefer ridgelines.
+
+Housing growth adds three more signals so the result reads as a town rather than a blob:
+development stays compact around a running centroid of existing housing instead of seeding
+colonies across the valley; a street-alignment bonus turns clusters into blocks with
+readable frontage; and density is decided by position, so apartments concentrate in the
+middle and detached houses hold the fringe. When the fringe runs out of land the core
+redevelops upward rather than growth simply stalling.
+
+Data centers are 3×3 and deliberately low — real hyperscale sites are single-storey sheds
+covering tens of acres, with their own substation yard, not office towers.
 
 **The world is real 3D.** An orthographic camera at 45° yaw / 30° elevation gives the
 classic 2:1 dimetric look, but it's a genuine Three.js scene with a depth buffer and real
@@ -260,6 +273,11 @@ Other URL parameters, handy for recording a demo video:
 | `&pause` | start paused |
 | `&zoom=1.5` | start zoomed |
 | `&px=3` | chunkier pixels (larger upscale factor) |
+| `&capture` | keep the WebGL buffer so screenshots capture the map |
+
+> **Screenshots come out black without `?capture`.** WebGL clears its drawing
+> buffer after compositing, so any screenshot tool grabs an empty canvas. Add
+> `?capture` before taking stills for a write-up or recording a demo.
 
 ---
 
