@@ -248,16 +248,25 @@ const R3D = (() => {
     for (const t of [0.30, 0.72]) for (const y of [-0.115, 0.115])
       box(sp(t, y, 0.032), [0.155, 0.195, 0.025], pv, [0, deg, 0]);
   }
-  function b_wind(rec) {
+  function b_wind(rec, seed) {
     const tower = mat(WHITE, { rough: 0.4, metal: 0.1 }), nac = mat('#e7ebf0', { rough: 0.4 }),
       blade = mat('#fbfcfe', { rough: 0.35, emit: '#ffffff', emitStr: 0.3 }), pad = mat(CONCRETE);
     cyl([0, 0, 0.02], 0.18, 0.04, pad);
     cyl([0, 0, 0.9], 0.075, 1.8, tower, null, true);
     cyl([0, 0, 1.78], 0.10, 0.05, tower, null, true);
-    // nacelle + rotor swung -135° about Z so the disc faces the camera
+    /* Yaw the nacelle into the wind. This used to be pinned at -135° so the
+       rotor disc always faced the camera, which was fine when nothing on screen
+       showed which way the air was moving — but now that there are wind streaks
+       and smoke plumes crossing the map, a turbine sitting side-on to both is
+       obviously wrong. Real machines yaw to face upwind, so the rotor axis
+       (group-local +Z) is aimed along -WIND_DIR. A few degrees of per-turbine
+       jitter keeps a farm from looking like it was stamped from one mould;
+       real ones are never in perfect agreement about where the wind is. */
     const yaw = new THREE.Group();
     yaw.position.set(0, 1.82, 0);
-    yaw.quaternion.copy(blenderQuat([0, 0, -135]));
+    const jitter = (((seed >>> 3) % 100) / 100 - 0.5) * 0.14;   // ±4°
+    yaw.quaternion.setFromAxisAngle(AY,
+      Math.atan2(-WIND_DIR.x, -WIND_DIR.z) + jitter);
     G.add(yaw);
     const oldG = G; G = yaw;
     box([0, -0.12, 0], [0.18, 0.36, 0.18], nac);
