@@ -1,235 +1,449 @@
+/* =========================================================================
+   Reno Power Builder — interface
+
+   The map is the subject; the interface is an instrument panel around it, so
+   the chrome is deliberately quiet: near-neutral greys rather than the usual
+   navy, hairline rules instead of heavy panels, and a single warm accent that
+   stands for electricity. Colour is reserved for meaning — amber for money and
+   power, green/red only for a state the player has to act on — so a red number
+   still reads as an alarm.
+
+   Numerals are tabular and monospaced throughout: these are live readouts and
+   digits must not reflow as they tick.
+   ========================================================================= */
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
+
 :root{
-  --bg:#0e1320; --panel:#161d2e; --panel2:#1d2638; --line:#2a3650;
-  --text:#e8edf6; --dim:#8c9bb5; --accent:#46c2ff; --green:#46d98a;
-  --red:#ff5d6c; --amber:#ffc24b; --gold:#ffd96b;
-  --buildbar-h:196px;   /* tall enough for the tallest card (policies) */
-  --sidebar-w:200px;
-  --topbar-h:54px;
+  /* surfaces — warm-neutral charcoal, not blue */
+  --bg:#0b0c0e;
+  --panel:#131519;
+  --panel-2:#191c21;
+  --raised:#1f232a;
+
+  /* hairlines: borders are light-on-dark alpha so they sit on any surface */
+  --line:rgba(255,255,255,.07);
+  --line-strong:rgba(255,255,255,.13);
+
+  /* text */
+  --text:#e9ebee;
+  --text-2:#9aa1ab;
+  --text-3:#666d78;
+
+  /* one accent: electricity */
+  --amber:#f0b429;
+  --amber-dim:rgba(240,180,41,.14);
+
+  /* signal colours, used sparingly */
+  --green:#3ecf8e;
+  --red:#f2555a;
+  --blue:#5aa9e6;
+
+  --font:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono","Cascadia Mono","Roboto Mono",Menlo,Consolas,monospace;
+
+  --r-sm:4px;
+  --r-md:7px;
+  --r-lg:12px;
+
+  --buildbar-h:228px;
+  --sidebar-w:212px;
+  --topbar-h:56px;
 }
-html,body{height:100%;}
+
+html,body{ height:100%; }
 body{
-  font-family:"Segoe UI",system-ui,sans-serif;
-  background:var(--bg); color:var(--text); overflow:hidden;
-  user-select:none;
+  font-family:var(--font);
+  background:var(--bg); color:var(--text);
+  overflow:hidden; user-select:none;
+  -webkit-font-smoothing:antialiased;
+  font-size:14px; line-height:1.45;
 }
 .screen{ position:fixed; inset:0; }
 .hidden{ display:none !important; }
 
-/* ---------- City select ---------- */
-/* align-items:center on a scroll container clips overflow past the START edge:
-   once the card grid is taller than the viewport the title is pushed above the
-   top and cannot be scrolled back into view. Centring with auto margins keeps
-   it centred when it fits and scrollable when it does not. */
+/* numerals: live readouts must not reflow as digits change */
+.num, .tb-stat span, .m-val, .kv b, .bc-cost, .price-control b,
+.city-card .stat b, #price-slider + .price-base{
+  font-family:var(--mono);
+  font-variant-numeric:tabular-nums;
+  font-feature-settings:"tnum" 1;
+}
+
+/* a micro-label: the smallest unit of hierarchy, used everywhere */
+.side-label, .tb-stat label, .m-label, .resume-tag, .policy-tag{
+  font-size:10px;
+  letter-spacing:.09em;
+  text-transform:uppercase;
+  color:var(--text-3);
+  font-weight:600;
+}
+
+.bolt{ width:1em; height:1em; fill:var(--amber); flex:none; }
+
+/* ---------- City select ------------------------------------------------ */
 #select-screen{
   display:flex; justify-content:center;
-  background:radial-gradient(circle at 50% 30%, #1b2741, #0a0e18 70%);
+  background:
+    radial-gradient(120% 80% at 50% -10%, rgba(240,180,41,.07), transparent 60%),
+    radial-gradient(90% 70% at 50% 110%, rgba(90,169,230,.05), transparent 60%),
+    var(--bg);
   overflow:auto;
 }
-.select-inner{ text-align:center; padding:40px; max-width:1100px;
-  margin:auto; width:100%; }
-.title{ font-size:46px; letter-spacing:2px; margin-bottom:8px;
-  text-shadow:0 0 24px rgba(70,194,255,.45); }
-.tagline{ color:var(--dim); font-size:17px; margin-bottom:34px; }
-.credit{ color:var(--dim); margin-top:30px; font-size:13px; letter-spacing:1px; }
-.city-cards{ display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr));
-  gap:18px; }
-.city-card{
-  background:var(--panel); border:1px solid var(--line); border-radius:14px;
-  padding:20px; cursor:pointer; transition:.15s; text-align:left; position:relative;
-  overflow:hidden;
-}
-.city-card:hover{ transform:translateY(-4px); border-color:var(--accent);
-  box-shadow:0 10px 30px rgba(0,0,0,.5); }
-.city-card h3{ font-size:21px; margin-bottom:2px; }
-.city-card .sub{ color:var(--dim); font-size:12px; margin-bottom:14px; min-height:30px; }
-.city-card .stat{ display:flex; justify-content:space-between; font-size:13px;
-  padding:3px 0; color:var(--dim); }
-.city-card .stat b{ color:var(--text); }
-.city-card .difficulty{ margin-top:12px; font-size:12px; font-weight:600; }
-.star{ color:var(--line); }
-.star.on{ color:var(--gold); }
-/* resume card — visually distinct so it reads as "pick up where you left off" */
-.resume-card{ border-color:var(--green); background:linear-gradient(160deg,#16281f,#161d2e 60%); }
-.resume-card:hover{ border-color:var(--green); }
-.resume-card .difficulty{ color:var(--green); }
-.resume-tag{ position:absolute; top:10px; right:12px; font-size:10px; letter-spacing:1px;
-  text-transform:uppercase; color:var(--green); background:rgba(70,217,138,.14);
-  padding:2px 8px; border-radius:20px; }
+/* auto margins rather than align-items:center — a centred flex child clips
+   past the start edge once it is taller than the scroll container, which put
+   the title above the top of the screen with no way to scroll to it */
+.select-inner{ padding:40px 40px 32px; max-width:1120px; margin:auto; width:100%; }
 
-/* ---------- Game layout ----------
-   NOTE: grid items default to min-width:auto, which lets a wide item (the build
-   bar) push the "1fr" column past the viewport. The overflow is then clipped by
-   body{overflow:hidden} and becomes unreachable, so every child that can grow
-   must explicitly opt out with min-width:0. */
+.title{
+  display:flex; align-items:center; justify-content:center; gap:.4em;
+  font-size:36px; font-weight:700; letter-spacing:-.02em; margin-bottom:8px;
+}
+.title .bolt{ width:.82em; height:.82em; }
+.tagline{
+  color:var(--text-2); font-size:14.5px; margin-bottom:32px; text-align:center;
+  max-width:64ch; margin-left:auto; margin-right:auto;
+}
+.credit{
+  color:var(--text-3); margin-top:30px; font-size:11px; letter-spacing:.08em;
+  text-transform:uppercase; text-align:center;
+}
+
+.city-cards{ display:grid; grid-template-columns:repeat(auto-fit,minmax(224px,1fr)); gap:14px; }
+
+.city-card{
+  background:var(--panel);
+  border:1px solid var(--line);
+  border-radius:var(--r-lg);
+  padding:17px 18px 15px;
+  cursor:pointer; text-align:left; position:relative; overflow:hidden;
+  transition:border-color .16s, background .16s, transform .16s;
+}
+/* a hairline of accent along the top edge, revealed on hover — cheaper and
+   calmer than lifting the whole card with a shadow */
+.city-card::before{
+  content:""; position:absolute; inset:0 0 auto 0; height:1px;
+  background:linear-gradient(90deg,transparent,var(--amber),transparent);
+  opacity:0; transition:opacity .16s;
+}
+.city-card:hover{ border-color:var(--line-strong); background:var(--panel-2); transform:translateY(-2px); }
+.city-card:hover::before{ opacity:.7; }
+.city-card h3{ font-size:17px; font-weight:650; letter-spacing:-.01em; margin-bottom:3px; }
+.city-card .sub{ color:var(--text-3); font-size:12px; margin-bottom:14px; min-height:30px; }
+.city-card .stat{
+  display:flex; justify-content:space-between; align-items:baseline;
+  font-size:12px; padding:5px 0; color:var(--text-2);
+  border-top:1px solid var(--line);
+}
+.city-card .stat:first-of-type{ border-top:0; }
+.city-card .stat b{ color:var(--text); font-weight:600; font-size:12.5px; }
+.city-card .difficulty{ margin-top:13px; font-size:11px; font-weight:600; color:var(--text-2); }
+.star{ color:var(--text-3); opacity:.45; }
+.star.on{ color:var(--amber); opacity:1; }
+
+.resume-card{ border-color:rgba(62,207,142,.32); background:linear-gradient(165deg,rgba(62,207,142,.06),var(--panel) 55%); }
+.resume-card:hover{ border-color:rgba(62,207,142,.5); }
+.resume-card .difficulty{ color:var(--green); }
+.resume-tag{
+  position:absolute; top:16px; right:18px; color:var(--green);
+  background:rgba(62,207,142,.12); padding:3px 8px; border-radius:20px;
+}
+
+/* ---------- Game layout ------------------------------------------------
+   Grid items default to min-width:auto, which lets a wide child (the build
+   bar) push the 1fr column past the viewport; body{overflow:hidden} then
+   clips the excess and it becomes unreachable. Everything that can grow
+   opts out with min-width:0. */
 #game-screen{
   display:grid;
   grid-template-columns:var(--sidebar-w) minmax(0,1fr);
-  /* build row is a FIXED height on purpose: an auto row would resize when the
-     taller Policies cards appear, and the WebGL canvas only re-sizes on window
-     resize — a jumping map row would desync rendering and tile picking. */
+  /* the build row is a FIXED height on purpose: an auto row would resize when
+     the taller Policies cards appear, and the WebGL canvas only re-sizes on
+     window resize — a jumping map row desyncs rendering and tile picking */
   grid-template-rows:var(--topbar-h) minmax(0,1fr) var(--buildbar-h);
   grid-template-areas:"top top" "side map" "side build";
-  height:100%;
-  min-width:0;
+  height:100%; min-width:0;
 }
-#topbar{ grid-area:top; display:flex; align-items:center; justify-content:space-between;
-  background:var(--panel); border-bottom:1px solid var(--line); padding:0 16px;
-  min-width:0; gap:12px; }
-.tb-left{ display:flex; align-items:center; gap:14px; min-width:0; }
-.tb-logo{ font-weight:700; letter-spacing:1px; color:var(--gold); white-space:nowrap; }
-.tb-city{ color:var(--dim); font-size:14px; white-space:nowrap; overflow:hidden;
-  text-overflow:ellipsis; }
-.tb-right{ display:flex; align-items:center; gap:22px; flex:none; }
-.tb-stat{ display:flex; flex-direction:column; align-items:flex-start; line-height:1.15; }
-.tb-stat label{ font-size:10px; color:var(--dim); text-transform:uppercase; letter-spacing:1px; }
-.tb-stat span{ font-size:18px; font-weight:700; }
-.tb-stat.morale{ flex-direction:row; align-items:center; gap:8px; }
-.tb-stat.morale label{ align-self:center; }
-.tb-speed{ display:flex; gap:4px; }
-.spd{ background:var(--panel2); border:1px solid var(--line); color:var(--text);
-  width:34px; height:30px; border-radius:7px; cursor:pointer; font-size:13px; }
-.spd.active{ background:var(--accent); color:#04121d; border-color:var(--accent); }
-.spd:focus-visible, .big-btn:focus-visible, .pass-btn:focus-visible, .city-card:focus-visible{
-  outline:2px solid var(--accent); outline-offset:2px; }
 
-#sidebar{ grid-area:side; background:var(--panel); border-right:1px solid var(--line);
-  padding:12px; display:flex; flex-direction:column; gap:14px; overflow:auto; }
-.side-block{ background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:10px; }
-.side-label{ font-size:10px; color:var(--dim); text-transform:uppercase; letter-spacing:1px; margin-bottom:6px; }
-#minimap{ width:100%; height:auto; border-radius:6px; display:block; background:#0a0e18; }
-.metric{ display:flex; align-items:center; gap:7px; margin-bottom:4px; }
-.metric.small{ font-size:11px; color:var(--dim); }
-.m-label{ font-size:11px; color:var(--dim); width:58px; }
-.m-val{ font-size:12px; font-weight:700; margin-left:auto; }
-.bar{ flex:1; height:9px; background:#0a0e18; border-radius:6px; overflow:hidden; min-width:40px; }
-.bar-fill{ height:100%; width:39%; transition:width .3s; }
-.renew-fill{ background:linear-gradient(90deg,#2f8f5a,#46d98a); }
-.morale-fill{ background:linear-gradient(90deg,#ff5d6c,#ffc24b,#46d98a); width:70%; }
-.battery-fill{ background:linear-gradient(90deg,#1f8f86,#2fe0cf); width:0%; }
-.kv{ display:flex; justify-content:space-between; font-size:13px; padding:4px 0; color:var(--dim); }
-.kv b{ color:var(--text); font-weight:700; }
-.kv.margin b{ color:var(--green); }
-.blackout-warn{ background:var(--red); color:#fff; text-align:center; padding:8px;
-  border-radius:8px; font-weight:700; font-size:13px; animation:flash 1s infinite; }
-@keyframes flash{ 50%{ opacity:.4; } }
+/* ---------- Top bar ---------- */
+#topbar{
+  grid-area:top; display:flex; align-items:center; justify-content:space-between;
+  background:var(--panel); border-bottom:1px solid var(--line);
+  padding:0 18px; min-width:0; gap:16px;
+}
+.tb-left{ display:flex; align-items:baseline; gap:14px; min-width:0; }
+.tb-logo{
+  display:flex; align-items:center; gap:7px;
+  font-weight:650; font-size:14px; letter-spacing:-.01em; white-space:nowrap;
+}
+.tb-city{
+  color:var(--text-3); font-size:12.5px; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis;
+  padding-left:14px; border-left:1px solid var(--line);
+}
+.tb-right{ display:flex; align-items:center; gap:8px; flex:none; }
 
-#map-wrap{ grid-area:map; position:relative; overflow:hidden; background:#0a0e18;
-  min-width:0; min-height:0; }
-/* touch-action:none hands every touch gesture to the pointer handlers instead of
-   letting the browser scroll/zoom the page out from under the map */
-#map{ position:absolute; inset:0; width:100%; height:100%; cursor:grab;
-  touch-action:none; }
+.tb-stat{
+  display:flex; flex-direction:column; align-items:flex-start;
+  line-height:1.1; padding:0 14px; border-left:1px solid var(--line);
+}
+.tb-stat:first-child{ border-left:0; }
+.tb-stat label{ margin-bottom:3px; }
+.tb-stat span{ font-size:17px; font-weight:600; letter-spacing:-.01em; }
+.tb-stat.morale{ flex-direction:row; align-items:center; gap:9px; }
+.tb-stat.morale label{ align-self:center; margin-bottom:0; }
+.tb-stat.morale span{ font-size:14px; min-width:3.2em; }
+
+.tb-speed{ display:flex; gap:3px; margin-left:8px; padding-left:14px; border-left:1px solid var(--line); }
+.spd{
+  background:transparent; border:1px solid var(--line); color:var(--text-2);
+  width:32px; height:28px; border-radius:var(--r-sm); cursor:pointer;
+  font-family:var(--mono); font-size:11px; font-weight:600;
+  display:grid; place-items:center; transition:.12s;
+}
+.spd:hover{ color:var(--text); border-color:var(--line-strong); background:var(--panel-2); }
+.spd.active{ background:var(--amber); color:#1a1300; border-color:var(--amber); }
+.spd .ico{ width:12px; height:12px; fill:currentColor; }
+
+/* ---------- Sidebar ---------- */
+#sidebar{
+  grid-area:side; background:var(--panel); border-right:1px solid var(--line);
+  padding:14px; display:flex; flex-direction:column; gap:12px; overflow:auto;
+}
+.side-block{ background:var(--panel-2); border:1px solid var(--line); border-radius:var(--r-md); padding:12px; }
+.side-label{ margin-bottom:9px; }
+#minimap{
+  width:100%; height:auto; border-radius:var(--r-sm); display:block;
+  background:var(--bg); border:1px solid var(--line);
+  image-rendering:pixelated;
+}
+
+.metric{ display:flex; align-items:center; gap:9px; margin-bottom:9px; }
+.metric:last-child{ margin-bottom:0; }
+.metric.small{ font-size:11px; color:var(--text-3); }
+.m-label{ width:64px; flex:none; }
+/* the target reads as one full-width line — as a label+value pair the value
+   ("60% by Yr 15") wrapped onto a second row inside a 64px gutter */
+.metric.target{ display:block; margin-top:10px; padding-top:9px; border-top:1px solid var(--line); }
+.metric.target .m-label{ width:auto; display:block; margin-bottom:3px; }
+.metric.target .m-val{ display:block; margin-left:0; font-size:12px; color:var(--text-2); }
+.m-val{ font-size:12px; font-weight:600; margin-left:auto; }
+
+/* Bars are a solid fill whose COLOUR carries the state. The old version put a
+   red-amber-green gradient inside the fill, so a nearly-empty bar still ended
+   in green and read as healthy at a glance. */
+.bar{ flex:1; height:5px; background:rgba(255,255,255,.07); border-radius:3px; overflow:hidden; min-width:36px; }
+.bar-fill{ height:100%; width:0%; border-radius:3px; transition:width .35s ease, background-color .35s; }
+.renew-fill{ background:var(--green); }
+.morale-fill{ background:var(--green); }
+.battery-fill{ background:var(--blue); }
+
+.kv{
+  display:flex; justify-content:space-between; align-items:baseline;
+  font-size:12px; padding:6px 0; color:var(--text-2);
+  border-top:1px solid var(--line);
+}
+.kv:first-of-type{ border-top:0; padding-top:0; }
+.kv b{ color:var(--text); font-weight:600; font-size:12.5px; }
+
+.blackout-warn{
+  background:rgba(242,85,90,.13); color:var(--red);
+  border:1px solid rgba(242,85,90,.35);
+  text-align:center; padding:9px; border-radius:var(--r-md);
+  font-weight:600; font-size:11px; letter-spacing:.06em; text-transform:uppercase;
+  animation:pulse 1.6s ease-in-out infinite;
+}
+@keyframes pulse{ 50%{ opacity:.5; } }
+
+/* ---------- Map ---------- */
+#map-wrap{ grid-area:map; position:relative; overflow:hidden; background:#07080a; min-width:0; min-height:0; }
+/* touch-action:none hands touch gestures to the pointer handlers instead of
+   letting the browser pan/zoom the page out from under the map */
+#map{ position:absolute; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
 #map.placing{ cursor:crosshair; }
 #map.grabbing{ cursor:grabbing; }
 #map-tint{ position:absolute; inset:0; pointer-events:none; z-index:2; }
-.place-hint{ position:absolute; top:10px; left:50%; transform:translateX(-50%);
-  background:rgba(20,28,45,.92); border:1px solid var(--accent); color:var(--text);
-  padding:7px 16px; border-radius:20px; font-size:13px; pointer-events:none; z-index:5; }
-.event-log{ position:absolute; top:10px; right:10px; width:310px; display:flex;
-  flex-direction:column; gap:6px; pointer-events:none; z-index:4; }
-.log-item{ background:rgba(16,22,36,.94); border-left:3px solid var(--accent);
-  border-radius:6px; padding:8px 10px; font-size:11.5px; line-height:1.45;
-  color:var(--text); animation:slideIn .3s ease; }
-.log-item.good{ border-color:var(--green); }
-.log-item.bad{ border-color:var(--red); }
-.log-item.warn{ border-color:var(--amber); }
-@keyframes slideIn{ from{ transform:translateX(30px); opacity:0; } }
 
-#buildbar{ grid-area:build; background:var(--panel); border-top:1px solid var(--line);
-  display:flex; flex-direction:column; min-width:0; }
-.tabs{ display:flex; gap:2px; padding:6px 8px 0; flex:none; }
-.tab{ background:transparent; border:none; color:var(--dim); padding:8px 16px;
-  cursor:pointer; font-size:13px; border-radius:8px 8px 0 0; white-space:nowrap; }
-.tab.active{ background:var(--panel2); color:var(--text); }
-.tab:focus-visible{ outline:2px solid var(--accent); outline-offset:-2px; }
-.build-content{ flex:1; display:flex; background:var(--panel2); padding:10px; gap:14px;
-  min-width:0; align-items:stretch; }
-/* The card strip is the only thing allowed to scroll sideways; it must be able to
-   shrink below its content width or it pushes the whole grid out again. */
-.build-items{ flex:1 1 0; min-width:0; display:flex; gap:10px; overflow-x:auto;
-  overflow-y:auto; align-items:stretch; padding-bottom:2px; scrollbar-width:thin; }
-.build-items::-webkit-scrollbar{ height:8px; }
-.build-items::-webkit-scrollbar-thumb{ background:var(--line); border-radius:4px; }
-.build-card{ width:150px; flex:none; background:var(--panel); border:1px solid var(--line);
-  border-radius:10px; padding:10px; cursor:pointer; transition:.12s; display:flex;
-  flex-direction:column; gap:3px; text-align:left; color:inherit;
-  font:inherit; font-size:inherit; }
-.build-card:hover{ border-color:var(--accent); transform:translateY(-2px); }
-.build-card:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
-.build-card.selected{ border-color:var(--gold); box-shadow:0 0 0 1px var(--gold); }
-.build-card.disabled{ opacity:.45; cursor:not-allowed; }
-.bc-top{ display:flex; align-items:center; gap:7px; }
-.bc-swatch{ width:16px; height:16px; border-radius:4px; flex:none; }
-.bc-name{ font-size:13px; font-weight:700; }
-.bc-cost{ font-size:12px; color:var(--gold); }
-.bc-line{ font-size:10.5px; color:var(--dim); }
-/* policies */
-.policy-card{ width:240px; flex:none; }
-/* clamp to 2 lines so every policy card is the same height and the fixed-height
-   build bar never clips one; the full text stays available via the title attr */
-.policy-card .bc-desc{ font-size:10.5px; color:var(--dim); line-height:1.4;
-  display:-webkit-box; -webkit-line-clamp:2; line-clamp:2; -webkit-box-orient:vertical;
-  overflow:hidden; }
-.policy-tag{ font-size:10px; padding:1px 6px; border-radius:6px; margin-left:auto; }
-.tag-green{ background:rgba(70,217,138,.2); color:var(--green); }
-.tag-red{ background:rgba(255,93,108,.2); color:var(--red); }
-.tag-yellow{ background:rgba(255,194,75,.2); color:var(--amber); }
-.bc-eff{ color:var(--accent); }
-.pass-btn{ margin-top:auto; background:var(--accent); color:#04121d; border:none;
-  border-radius:7px; padding:5px; font-weight:700; cursor:pointer; font-size:12px; }
-.pass-btn:disabled{ background:#33405c; color:var(--dim); cursor:not-allowed; }
-.pass-btn.active{ background:var(--green); }
+.place-hint{
+  position:absolute; top:14px; left:50%; transform:translateX(-50%);
+  background:rgba(12,14,17,.9); border:1px solid var(--line-strong);
+  backdrop-filter:blur(8px); color:var(--text);
+  padding:7px 15px; border-radius:20px; font-size:12px;
+  pointer-events:none; z-index:5; white-space:nowrap;
+}
 
-.price-control{ width:230px; flex:none; background:var(--panel); border:1px solid var(--line);
-  border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:6px;
-  justify-content:center; }
-.price-control label{ font-size:12px; color:var(--dim); }
-.price-control b{ color:var(--gold); font-size:15px; }
-#price-slider{ width:100%; accent-color:var(--accent); }
-#price-slider:focus-visible{ outline:2px solid var(--accent); outline-offset:3px; }
-.price-base{ font-size:10.5px; color:var(--dim); }
+.event-log{
+  position:absolute; top:14px; right:14px; width:314px; display:flex;
+  flex-direction:column; gap:6px; pointer-events:none; z-index:4;
+}
+.log-item{
+  background:rgba(12,14,17,.88); backdrop-filter:blur(8px);
+  border:1px solid var(--line); border-left:2px solid var(--text-3);
+  border-radius:var(--r-sm); padding:9px 11px;
+  font-size:11.5px; line-height:1.5; color:var(--text-2);
+  animation:slideIn .28s cubic-bezier(.2,.8,.3,1);
+}
+.log-item.good{ border-left-color:var(--green); color:var(--text); }
+.log-item.bad{ border-left-color:var(--red); color:var(--text); }
+.log-item.warn{ border-left-color:var(--amber); color:var(--text); }
+@keyframes slideIn{ from{ transform:translateX(16px); opacity:0; } }
+
+/* ---------- Build bar ---------- */
+#buildbar{
+  grid-area:build; background:var(--panel); border-top:1px solid var(--line);
+  display:flex; flex-direction:column; min-width:0;
+}
+/* Tabs are an underline rail, not filled pills — quieter, and the active
+   indicator reads instantly without a second background colour. */
+.tabs{ display:flex; gap:0; padding:0 14px; flex:none; border-bottom:1px solid var(--line); }
+.tab{
+  background:transparent; border:0; color:var(--text-3);
+  padding:12px 14px 11px; cursor:pointer;
+  font-family:inherit; font-size:12.5px; font-weight:550; white-space:nowrap;
+  position:relative; transition:color .14s;
+}
+.tab:hover{ color:var(--text-2); }
+.tab.active{ color:var(--text); }
+.tab.active::after{
+  content:""; position:absolute; left:14px; right:14px; bottom:-1px;
+  height:2px; background:var(--amber); border-radius:2px 2px 0 0;
+}
+.tab:focus-visible{ outline:2px solid var(--amber); outline-offset:-3px; border-radius:var(--r-sm); }
+
+.build-content{ flex:1; display:flex; padding:12px 14px; gap:12px; min-width:0; align-items:stretch; }
+/* only the card strip scrolls sideways; it must be allowed to shrink below its
+   content width or it pushes the whole grid out again */
+.build-items{
+  flex:1 1 0; min-width:0; display:flex; gap:8px; overflow-x:auto; overflow-y:auto;
+  align-items:stretch; padding-bottom:2px; scrollbar-width:thin;
+  scrollbar-color:var(--line-strong) transparent;
+}
+.build-items::-webkit-scrollbar{ height:7px; }
+.build-items::-webkit-scrollbar-thumb{ background:var(--line-strong); border-radius:4px; }
+.build-items::-webkit-scrollbar-track{ background:transparent; }
+
+.build-card{
+  width:158px; flex:none; background:var(--panel-2);
+  border:1px solid var(--line); border-radius:var(--r-md);
+  padding:11px 12px; cursor:pointer; display:flex; flex-direction:column; gap:2px;
+  text-align:left; color:inherit; font:inherit;
+  transition:border-color .14s, background .14s;
+  position:relative;
+}
+.build-card:hover{ border-color:var(--line-strong); background:var(--raised); }
+.build-card.selected{ border-color:var(--amber); background:var(--amber-dim); }
+.build-card.disabled{ opacity:.4; }
+.build-card:focus-visible{ outline:2px solid var(--amber); outline-offset:2px; }
+
+.bc-top{ display:flex; align-items:center; gap:7px; margin-bottom:4px; }
+.bc-swatch{ width:3px; height:13px; border-radius:2px; flex:none; }
+.bc-name{ font-size:12.5px; font-weight:600; letter-spacing:-.005em; }
+.bc-lock{ margin-left:auto; font-size:9px; letter-spacing:.08em; text-transform:uppercase;
+  color:var(--text-3); border:1px solid var(--line); padding:1px 6px; border-radius:20px; }
+.bc-cost{ font-size:14px; color:var(--amber); font-weight:600; margin-bottom:3px; }
+.bc-line{ font-size:10.5px; color:var(--text-3); line-height:1.5; }
+.bc-eff{ color:var(--text-2); }
+
+.policy-card{ width:246px; flex:none; }
+/* clamp to two lines so every policy card is the same height and the
+   fixed-height bar never clips one; full text stays on the title attribute */
+.policy-card .bc-desc{
+  font-size:10.5px; color:var(--text-3); line-height:1.5; margin-top:2px;
+  display:-webkit-box; -webkit-line-clamp:2; line-clamp:2;
+  -webkit-box-orient:vertical; overflow:hidden;
+}
+.policy-tag{ margin-left:auto; padding:2px 7px; border-radius:20px; font-size:9px; }
+.tag-green{ background:rgba(62,207,142,.13); color:var(--green); }
+.tag-red{ background:rgba(242,85,90,.13); color:var(--red); }
+.tag-yellow{ background:rgba(240,180,41,.13); color:var(--amber); }
+
+.pass-btn{
+  margin-top:auto; background:transparent; color:var(--text);
+  border:1px solid var(--line-strong); border-radius:var(--r-sm);
+  padding:6px; font-family:inherit; font-weight:600; cursor:pointer; font-size:11.5px;
+  transition:.14s;
+}
+.pass-btn:hover:not(:disabled){ background:var(--amber); color:#1a1300; border-color:var(--amber); }
+.pass-btn:disabled{ color:var(--text-3); border-color:var(--line); cursor:default; }
+.pass-btn.active{ background:rgba(62,207,142,.13); color:var(--green); border-color:rgba(62,207,142,.35); }
+.pass-btn:focus-visible{ outline:2px solid var(--amber); outline-offset:2px; }
+
+.price-control{
+  width:214px; flex:none; background:var(--panel-2); border:1px solid var(--line);
+  border-radius:var(--r-md); padding:12px; display:flex; flex-direction:column;
+  gap:7px; justify-content:center;
+}
+.price-control label{ font-size:10px; letter-spacing:.09em; text-transform:uppercase;
+  color:var(--text-3); font-weight:600; display:flex; justify-content:space-between;
+  align-items:baseline; gap:8px; }
+.price-control label span{ white-space:nowrap; }
+.price-control b{ color:var(--amber); font-size:17px; font-weight:600; letter-spacing:-.01em; }
+.price-base{ font-size:10.5px; color:var(--text-3); }
+
+/* a slider that matches the rest of the panel rather than the OS default */
+#price-slider{ -webkit-appearance:none; appearance:none; width:100%; height:3px;
+  background:rgba(255,255,255,.12); border-radius:2px; outline:none; cursor:pointer; }
+#price-slider::-webkit-slider-thumb{
+  -webkit-appearance:none; appearance:none; width:14px; height:14px; border-radius:50%;
+  background:var(--amber); border:2px solid var(--panel-2); cursor:pointer;
+  box-shadow:0 0 0 1px var(--amber);
+}
+#price-slider::-moz-range-thumb{
+  width:12px; height:12px; border-radius:50%; background:var(--amber);
+  border:2px solid var(--panel-2); cursor:pointer; box-shadow:0 0 0 1px var(--amber);
+}
+#price-slider:focus-visible{ outline:2px solid var(--amber); outline-offset:4px; }
+
+/* ---------- End overlay ---------- */
+.overlay{
+  display:flex; align-items:center; justify-content:center;
+  background:rgba(6,7,9,.8); backdrop-filter:blur(6px); z-index:50;
+}
+.end-box{
+  background:var(--panel); border:1px solid var(--line); border-radius:var(--r-lg);
+  padding:40px 44px; text-align:center; max-width:520px;
+}
+.end-box h2{ font-size:27px; font-weight:650; letter-spacing:-.02em; margin-bottom:14px; }
+.end-box h2.win{ color:var(--green); }
+.end-box h2.lose{ color:var(--red); }
+.end-box p{ color:var(--text-2); line-height:1.65; margin-bottom:28px; font-size:14px; }
+.big-btn{
+  background:var(--amber); color:#1a1300; border:0; border-radius:var(--r-md);
+  padding:11px 24px; font-family:inherit; font-size:13.5px; font-weight:600; cursor:pointer;
+  transition:filter .14s;
+}
+.big-btn:hover{ filter:brightness(1.08); }
+
+.spd:focus-visible, .big-btn:focus-visible, .city-card:focus-visible{
+  outline:2px solid var(--amber); outline-offset:2px;
+}
 
 /* ---------- Responsive ----------
-   The game is a fixed three-zone layout, so shrinking means tightening the
-   chrome (sidebar, top-bar gaps, card widths) rather than reflowing. Checked
-   against 1280x720 (a common projector) and 1024x768. */
+   A fixed three-zone layout, so shrinking means tightening the chrome rather
+   than reflowing. Checked at 1280x720 (a common projector) and 1024x768. */
 @media (max-width:1300px){
-  :root{ --sidebar-w:180px; --buildbar-h:206px; }
-  .tb-right{ gap:14px; }
+  :root{ --sidebar-w:194px; --buildbar-h:228px; }
+  .tb-stat{ padding:0 11px; }
   .tb-stat span{ font-size:16px; }
-  .price-control{ width:200px; }
-  .event-log{ width:270px; }
+  .price-control{ width:194px; }
+  .event-log{ width:280px; }
 }
 @media (max-width:1100px){
-  :root{ --sidebar-w:164px; --buildbar-h:206px; }
-  .tb-logo{ font-size:13px; letter-spacing:0; }
-  .tb-city{ display:none; }
-  .tb-right{ gap:10px; }
+  :root{ --sidebar-w:172px; --buildbar-h:224px; }
+  .tb-logo span{ display:none; }          /* keep the bolt, drop the wordmark */
+  .tb-city{ border-left:0; padding-left:0; }
+  .tb-stat{ padding:0 8px; }
   .tb-stat label{ font-size:9px; }
-  .tb-stat span{ font-size:15px; }
-  .spd{ width:30px; height:28px; font-size:12px; }
-  .tab{ padding:8px 10px; font-size:12px; }
-  .build-card{ width:138px; }
-  .policy-card{ width:216px; }
-  .price-control{ width:180px; }
-  .event-log{ width:240px; font-size:11px; }
+  .tb-stat span{ font-size:14px; }
+  .spd{ width:29px; height:26px; }
+  .tab{ padding:11px 10px 10px; font-size:12px; }
+  .build-card{ width:146px; }
+  .policy-card{ width:220px; }
+  .price-control{ width:176px; }
+  .event-log{ width:250px; font-size:11px; }
 }
 @media (max-height:700px){
-  :root{ --buildbar-h:178px; --topbar-h:48px; }
-  .side-block{ padding:8px; }
-  .build-card{ font-size:11px; }
+  :root{ --buildbar-h:214px; --topbar-h:50px; }
+  .side-block{ padding:10px; }
+  .metric{ margin-bottom:7px; }
 }
-
-/* end overlay */
-.overlay{ display:flex; align-items:center; justify-content:center;
-  background:rgba(5,8,14,.85); backdrop-filter:blur(3px); z-index:50; }
-.end-box{ background:var(--panel); border:1px solid var(--line); border-radius:16px;
-  padding:40px 46px; text-align:center; max-width:520px; }
-.end-box h2{ font-size:34px; margin-bottom:14px; }
-.end-box h2.win{ color:var(--green); text-shadow:0 0 20px rgba(70,217,138,.5); }
-.end-box h2.lose{ color:var(--red); }
-.end-box p{ color:var(--dim); line-height:1.6; margin-bottom:24px; }
-.big-btn{ background:var(--accent); color:#04121d; border:none; border-radius:10px;
-  padding:13px 26px; font-size:15px; font-weight:700; cursor:pointer; }
-.big-btn:hover{ filter:brightness(1.1); }

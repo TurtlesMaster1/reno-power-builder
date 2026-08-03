@@ -1238,11 +1238,20 @@ function updateHUD(){
   document.getElementById('hud-year').textContent=S.year;
   document.getElementById('hud-budget').textContent=fmtMoney(S.budget);
   document.getElementById('hud-budget').style.color = S.budget<0?'var(--red)':'';
+  /* The bar FILL carries the state through its colour. The old stylesheet put a
+     red-amber-green gradient inside the fill, which meant a nearly-empty morale
+     bar still ended in green and read as healthy at a glance — the opposite of
+     what it was reporting. */
   const mn=Math.round(S.morale);
   document.getElementById('hud-morale-num').textContent=mn+'%';
-  document.getElementById('hud-morale-fill').style.width=mn+'%';
-  document.getElementById('hud-renew-num').textContent=Math.round(S.renewPct*100)+'%';
-  document.getElementById('hud-renew-fill').style.width=Math.round(S.renewPct*100)+'%';
+  const mf=document.getElementById('hud-morale-fill');
+  mf.style.width=mn+'%';
+  mf.style.background = mn<25 ? 'var(--red)' : mn<50 ? 'var(--amber)' : 'var(--green)';
+  const rp=Math.round(S.renewPct*100), rTarget=Math.round(S.city.target*100);
+  document.getElementById('hud-renew-num').textContent=rp+'%';
+  const rf=document.getElementById('hud-renew-fill');
+  rf.style.width=rp+'%';
+  rf.style.background = rp>=rTarget ? 'var(--green)' : rp>=rTarget*0.6 ? 'var(--amber)' : 'var(--text-3)';
   // show progress toward the hold requirement, not just the raw target
   const tgt=document.getElementById('hud-target');
   tgt.textContent = S.targetHeldYears>0
@@ -1301,8 +1310,8 @@ function refreshBuildMenu(){
     if(p.solar) extra+=' · sun-dependent';
     if(p.wind && S.city.windMult>1) extra+=` · +${Math.round((S.city.windMult-1)*100)}% wind`;
     card.innerHTML=`<div class="bc-top"><span class="bc-swatch" style="background:${p.color}"></span>
-      <span class="bc-name">${p.name}</span></div>
-      <div class="bc-cost">${fmtMoney(p.build)} ${locked?'🔒':''}</div>
+      <span class="bc-name">${p.name}</span>${locked?'<span class="bc-lock">locked</span>':''}</div>
+      <div class="bc-cost">${fmtMoney(p.build)}</div>
       <div class="bc-line">${lines} · ${p.upgrade?'house upgrade':p.size+'×'+p.size}</div>
       <div class="bc-line">${cost2}</div>
       <div class="bc-line">${extra}</div>`;
@@ -1618,7 +1627,7 @@ function enterGame(state){
   document.getElementById('tb-city').textContent=S.city.name;
   document.getElementById('price-slider').value=Math.round(S.price*100);
   document.getElementById('price-val').textContent='$'+S.price.toFixed(2);
-  document.getElementById('price-base').textContent='baseline $'+S.city.baseline.toFixed(2);
+  document.getElementById('price-base').textContent='per kWh · baseline $'+S.city.baseline.toFixed(2);
   S.tab='renewable';
   document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab==='renewable'));
   autoPaused=false; syncSpeedButtons(S.paused?0:(S.speed||1));
