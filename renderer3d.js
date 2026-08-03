@@ -471,48 +471,78 @@ const R3D = (() => {
       unit = mat('#aeb6c2', { rough: 0.5, metal: 0.3 }), fan = mat('#4a525e', { rough: 0.4, metal: 0.3 }),
       trf = mat('#7d8794', { rough: 0.5, metal: 0.35 }), dk = mat(DKSTEEL);
     const H = 0.46;                       // hall height — low, one storey
+    const asph = mat('#4a4d53', { rough: 0.95 }), gen = mat('#c8ccd2', { rough: 0.6 }),
+      grass = mat('#6d8f52', { rough: 0.95 }), tank = mat('#dfe3e8', { rough: 0.5, metal: 0.2 }),
+      car = mat('#8d97a5', { rough: 0.5, metal: 0.3 });
     box([0, 0, 0.03], [2.95, 2.9, 0.06], pad);
+    // landscaped berm along the public edge — these sites are always screened
+    box([0, 1.36, 0.10], [2.90, 0.20, 0.10], grass);
 
-    // two long halls running along blender +Y, split by a service corridor
+    // two long halls running along blender +Y, split by a service corridor.
+    // Windowless by design: the walls are structure and louvre, nothing else.
     for (const hx of [-0.72, 0.72]) {
-      box([hx, 0.05, 0.06 + H / 2], [1.16, 2.30, H], body);
-      box([hx, 0.05, 0.10], [1.20, 2.34, 0.14], base);            // plinth
-      box([hx, 0.05, 0.06 + H + 0.03], [1.24, 2.38, 0.06], roof);  // parapet
-      // louvred intake walls down the long sides
-      for (let i = -4; i <= 4; i++)
-        box([hx - 0.60, 0.05 + i * 0.24, 0.06 + H / 2], [0.03, 0.14, H * 0.72], louv);
-      box([hx, -1.11, 0.06 + H - 0.05], [1.10, 0.02, 0.035], acc);  // logo strip
-      // rooftop cooling units — the visual signature of a hyperscale shed
-      for (let i = -3; i <= 3; i++) {
-        box([hx, 0.05 + i * 0.32, 0.06 + H + 0.13], [0.86, 0.24, 0.14], unit);
-        for (const fx of [-0.24, 0.24])
-          cyl([hx + fx, 0.05 + i * 0.32, 0.06 + H + 0.21], 0.09, 0.04, fan, null, true);
+      box([hx, 0.14, 0.06 + H / 2], [1.16, 1.90, H], body);
+      box([hx, 0.14, 0.10], [1.20, 1.94, 0.14], base);             // plinth
+      box([hx, 0.14, 0.06 + H + 0.03], [1.24, 1.98, 0.06], roof);   // parapet
+      // continuous louvred intake band rather than a row of separate panels
+      box([hx - 0.60, 0.14, 0.06 + H * 0.55], [0.04, 1.70, H * 0.5], louv);
+      box([hx + 0.60, 0.14, 0.06 + H * 0.55], [0.04, 1.70, H * 0.5], louv);
+      box([hx, -0.82, 0.06 + H - 0.05], [1.10, 0.02, 0.035], acc);  // logo strip
+      // rooftop air handlers — the visual signature of a hyperscale shed
+      for (let i = -2; i <= 2; i++) {
+        box([hx, 0.14 + i * 0.36, 0.06 + H + 0.13], [0.90, 0.26, 0.14], unit);
+        for (const fx of [-0.25, 0.25])
+          cyl([hx + fx, 0.14 + i * 0.36, 0.06 + H + 0.21], 0.095, 0.04, fan, null, true);
       }
     }
     // service corridor linking the halls
-    box([0, 0.05, 0.06 + H * 0.44], [0.34, 1.70, H * 0.72], base);
-    box([0, 0.05, 0.06 + H * 0.80], [0.38, 1.74, 0.05], roof);
+    box([0, 0.14, 0.06 + H * 0.44], [0.34, 1.50, H * 0.72], base);
+    box([0, 0.14, 0.06 + H * 0.80], [0.38, 1.54, 0.05], roof);
 
-    // substation yard: transformers + bus work, fenced
-    for (const ty of [-0.55, -0.05, 0.45]) {
-      box([-1.34, ty, 0.20], [0.30, 0.34, 0.28], trf);
-      box([-1.34, ty, 0.35], [0.34, 0.38, 0.03], dk);
-      for (const by of [-0.10, 0, 0.10]) cyl([-1.34, ty + by, 0.42], 0.02, 0.11, dk, null, true);
+    // Standby generation. A hyperscale campus carries days of diesel on site —
+    // a long rank of containerised sets with exhaust stacks is the single most
+    // recognisable thing about one of these places from the air.
+    for (let i = -2; i <= 2; i++) {
+      const gy = 0.30 + i * 0.42;
+      box([-1.30, gy, 0.22], [0.34, 0.32, 0.32], gen);
+      box([-1.30, gy, 0.39], [0.36, 0.34, 0.03], dk);
+      cyl([-1.42, gy + 0.10, 0.50], 0.028, 0.24, dk, null, true);   // exhaust
     }
-    for (let i = -3; i <= 3; i++) cyl([-1.34, i * 0.42, 0.24], 0.015, 0.48, dk, null, true);
+    // fuel / cooling water tanks
+    cyl([-1.28, -0.72, 0.28], 0.20, 0.44, tank, null, true);
+    cyl([-1.28, -0.72, 0.51], 0.205, 0.04, dk, null, true);
 
-    // gatehouse / entrance
-    box([1.30, -1.16, 0.17], [0.42, 0.30, 0.28], body);
-    box([1.30, -1.16, 0.33], [0.46, 0.34, 0.04], roof);
-    box([1.30, -1.31, 0.15], [0.32, 0.02, 0.20], glass);
+    // chiller yard on the far flank: banks of fans at ground level
+    for (let i = -2; i <= 2; i++) {
+      const cy2 = 0.30 + i * 0.42;
+      box([1.32, cy2, 0.20], [0.30, 0.34, 0.28], unit);
+      for (const fy of [-0.09, 0.09])
+        cyl([1.32, cy2 + fy, 0.35], 0.075, 0.035, fan, null, true);
+    }
+
+    // substation: transformers and bus work, at the grid connection
+    for (const ty of [-0.30, 0.16]) {
+      box([0, ty - 1.16, 0.18], [0.34, 0.30, 0.24], trf);
+      for (const by of [-0.10, 0.10]) cyl([by, ty - 1.16, 0.34], 0.02, 0.10, dk, null, true);
+    }
+
+    // staff parking and the gatehouse — the only part of the site people use
+    box([0.55, -1.18, 0.065], [1.50, 0.56, 0.02], asph);
+    for (let i = 0; i < 5; i++) for (const cy2 of [-1.30, -1.08])
+      box([0.06 + i * 0.24, cy2, 0.11], [0.15, 0.09, 0.07], car);
+    box([1.26, -0.62, 0.17], [0.40, 0.30, 0.28], body);
+    box([1.26, -0.62, 0.33], [0.44, 0.34, 0.04], roof);
+    box([1.26, -0.77, 0.15], [0.30, 0.02, 0.20], glass);
+    // perimeter fence along the approach
+    for (let i = -5; i <= 5; i++) cyl([i * 0.26, -1.45, 0.14], 0.012, 0.28, dk, null, true);
 
     // waste heat hazing off the roof — wide and low, matching the footprint
     const vap = mat('#e8ecf1', { rough: 0.95, emit: '#ffffff', emitStr: 0.12 });
     let i = 0;
     for (const hx of [-0.72, 0.72]) {
-      tagPuff(uvsphere([hx, -0.35, 0.06 + H + 0.34], 0.13, vap, [1, 1, 0.8]), i++);
-      tagPuff(uvsphere([hx, 0.20, 0.06 + H + 0.30], 0.11, vap, [1, 1, 0.8]), i++);
-      tagPuff(uvsphere([hx, 0.70, 0.06 + H + 0.38], 0.10, vap, [1, 1, 0.8]), i++);
+      tagPuff(uvsphere([hx, -0.22, 0.06 + H + 0.34], 0.12, vap, [1, 1, 0.8]), i++);
+      tagPuff(uvsphere([hx, 0.14, 0.06 + H + 0.30], 0.10, vap, [1, 1, 0.8]), i++);
+      tagPuff(uvsphere([hx, 0.52, 0.06 + H + 0.38], 0.09, vap, [1, 1, 0.8]), i++);
     }
     rec.winMats.push(glass, acc);
   }
@@ -562,11 +592,193 @@ const R3D = (() => {
     rec.winMats.push(win);
   }
 
+  /* ---- civic / commercial / industrial fabric ----------------------
+     The city was only ever houses, flats and data centres, which made a
+     grown block monotonous. These fill it out: shops and townhouses on the
+     denser inner streets, offices downtown, a school, warehouses out by the
+     industry. All follow the same conventions as b_home. */
+  function b_office(rec, seed) {
+    const TINT = ['#7e8b9c', '#8d8b82', '#6f7d8e', '#97907f'][seed % 4],
+      GLASS = ['#b8ccdd', '#c6c9c2', '#a9c0d6', '#cec6b2'][seed % 4],
+      pad = mat(CONCRETE, { rough: 0.85 }), plinth = mat('#3c444f', { rough: 0.6 }),
+      body = mat(TINT, { rough: 0.55 }), trim = mat('#c8cdd4', { rough: 0.5, metal: 0.2 }),
+      plant = mat('#aeb6c2', { rough: 0.5, metal: 0.25 }), dk = mat(DKSTEEL),
+      beacon = mat('#e4453a', { emit: '#e4453a', emitStr: 1.6 }),
+      win = mat(GLASS, { emit: '#ffd978', emitStr: 0.05, unique: true });
+    const SH = [0.92, 1.10, 1.26][seed % 3],   // shaft height -> 2.00 / 2.18 / 2.34 overall
+      z0 = 0.28,                               // top of the plinth = base of the shaft
+      zs = z0 + SH;
+
+    box([0, 0, 0.03], [1.90, 1.90, 0.06], pad);
+    box([0, 0, 0.17], [1.44, 1.30, 0.22], plinth);
+    box([0, 0, 0.29], [1.48, 1.34, 0.04], trim);          // projecting sill over the plinth
+    box([0, -0.70, 0.255], [0.92, 0.14, 0.035], trim);    // entrance canopy
+    box([0, -0.652, 0.15], [0.62, 0.02, 0.16], win);
+
+    box([0, 0, z0 + SH / 2], [1.24, 1.12, SH], body);
+    box([-0.34, -0.585, z0 + SH / 2], [0.07, 0.03, SH], trim);   // vertical rib breaking the ribbons
+    // ribbon glazing: one wrapping band per floor group, sitting just proud of the shaft
+    const nb = 3 + ((seed >> 3) % 3), step = (SH - 0.30) / (nb - 1),
+      bandH = Math.min(0.13, step * 0.6);
+    for (let i = 0; i < nb; i++)
+      box([0, 0, z0 + 0.16 + i * step], [1.28, 1.16, bandH], win);
+    box([0, 0, zs + 0.025], [1.30, 1.18, 0.05], trim);
+
+    box([0, 0, zs + 0.20], [0.86, 0.78, 0.30], body);     // setback storey
+    box([0, 0, zs + 0.22], [0.90, 0.82, 0.14], win);
+    box([0, 0, zs + 0.37], [0.92, 0.84, 0.04], trim);
+    box([-0.16, 0.08, zs + 0.475], [0.42, 0.38, 0.17], plant);
+    box([-0.16, 0.08, zs + 0.575], [0.46, 0.42, 0.03], dk);
+    cyl([0.22, -0.12, zs + 0.57], 0.02, 0.36, dk, null, true);
+    sphere([0.22, -0.12, zs + 0.77], 0.03, beacon);
+    rec.winMats.push(win);
+  }
+
+  function b_warehouse(rec, seed) {
+    const pad = mat('#c2c6ca', { rough: 0.85 }), apron = mat('#8b8f95', { rough: 0.9 }),
+      body = mat('#dfe3e8', { rough: 0.65 }), plinth = mat('#5c646e', { rough: 0.6 }),
+      roof = mat('#8f98a4', { rough: 0.55, metal: 0.25 }),
+      steel = mat(STEEL, { rough: 0.45, metal: 0.35 }),
+      shut = mat('#b3bac3', { rough: 0.4, metal: 0.35 }),
+      acc = mat(['#2e6fd0', '#c8552f', '#3d8f74'][seed % 3], { rough: 0.5 }),
+      off = mat('#c9ced5', { rough: 0.6 }),
+      win = mat('#cfdcea', { emit: '#ffd978', emitStr: 0.05, unique: true }),
+      crate = mat('#a8875c', { rough: 0.8 }), dk = mat(DKCONC, { rough: 0.8 });
+    const s = (seed >>> 2) % 2 ? 1 : -1;          // which end of the dock the office takes
+    const nd = 3 + (seed >>> 5) % 2;              // 3 or 4 roller shutters
+
+    box([0, 0, 0.03], [1.96, 1.96, 0.06], pad);
+    box([0, -0.64, 0.075], [1.86, 0.62, 0.03], apron);              // loading apron
+    box([0, 0.34, 0.10], [1.82, 1.22, 0.08], plinth);
+    box([0, 0.34, 0.22], [1.76, 1.16, 0.32], body);
+    prism([0, 0.34, 0.38], [1.24, 1.84, 0.11], roof, [0, 0, 90]);   // yawed so the ridge runs along x
+    box([0, 0.34, 0.485], [1.86, 0.07, 0.035], steel);              // ridge cap
+    for (const vx of [-0.52, 0, 0.52]) cyl([vx, 0.34, 0.52], 0.05, 0.07, steel, null, true);
+
+    // roller shutters spread across the -y face, leaving the annexe end clear
+    const xa = -0.80 * s, pitch = (0.20 * s - xa) / nd;
+    for (let i = 0; i < nd; i++)
+      box([xa + pitch * (i + 0.5), -0.245, 0.17], [Math.abs(pitch) * 0.74, 0.02, 0.22], shut);
+    box([-0.30 * s, -0.30, 0.105], [1.18, 0.12, 0.09], dk);         // dock lip
+    box([-0.30 * s, -0.245, 0.325], [1.14, 0.015, 0.045], acc);     // eaves stripe
+
+    box([0.62 * s, -0.42, 0.19], [0.52, 0.40, 0.26], off);          // office annexe
+    box([0.62 * s, -0.42, 0.335], [0.56, 0.44, 0.04], roof);
+    box([0.62 * s, -0.623, 0.22], [0.34, 0.015, 0.09], win);
+    box([0.885 * s, -0.42, 0.22], [0.015, 0.26, 0.09], win);
+    box([-0.60 * s, -0.70, 0.155], [0.24, 0.22, 0.14], crate);
+    rec.winMats.push(win);
+  }
+
+  function b_civic(rec, seed) {
+    const wall = mat(['#c58c5c', '#cbb489', '#b5705a'][seed % 3]),
+      trim = mat('#efe6d2', { rough: 0.7 }),
+      roofm = mat(seed % 2 ? '#6e5a52' : '#5d6672'),
+      door = mat('#5f4530'),
+      win = mat('#e8d889', { emit: '#ffd978', emitStr: 0.05, unique: true }),
+      clockm = mat('#f4ecd8', { emit: '#ffd978', emitStr: 0.05, unique: true });
+    box([0, -0.01, 0.05], [1.90, 1.80, 0.10], trim);              // stone plinth, runs out under the porch
+    box([0, 0.16, 0.56], [1.76, 1.26, 0.92], wall);               // two storeys, eaves at 1.02
+    prism([0, 0.16, 1.02], [1.38, 1.84, 0.28], roofm, [0, 0, 90]);  // z-rot puts the ridge along x
+    for (const z of [0.42, 0.79]) {
+      for (const wx of [-0.75, -0.50, 0.50, 0.75])
+        box([wx, -0.478, z], [0.17, 0.02, 0.28], win);
+      box([0.888, 0.16, z], [0.02, 0.22, 0.28], win);
+    }
+    box([0, -0.478, 0.24], [0.26, 0.02, 0.28], door);
+    for (const cx of [-0.32, -0.14, 0.14, 0.32])
+      cyl([cx, -0.70, 0.41], 0.038, 0.62, trim, null, true);
+    box([0, -0.62, 0.765], [0.86, 0.42, 0.09], trim);             // porch entablature
+    box([0, 0.16, 1.41], [0.26, 0.26, 0.34], trim);               // bell turret straddling the ridge
+    cyl([0, 0.025, 1.46], 0.085, 0.02, clockm, [90, 0, 0], true);
+    prism([0, 0.16, 1.58], [0.32, 0.32, 0.16], roofm);
+    rec.winMats.push(win, clockm);
+  }
+
+  function b_shop(rec, seed) {
+    const ACC = ['#d6493f', '#2e9e70', '#3277c8', '#e0912c', '#8a5fc4'];
+    const acol = ACC[seed % ACC.length];
+    const wall = mat(['#ece4d5', '#e1e5ea', '#efe1cf'][(seed >>> 3) % 3]),
+      kerb = mat('#9a9ea4', { rough: 0.8 }), roofm = mat('#767c85'),
+      acc = mat(acol, { rough: 0.55 }), trim = mat('#f2f4f6', { rough: 0.5 }),
+      win = mat('#cfe0ee', { emit: '#ffd978', emitStr: 0.05, unique: true }),
+      sign = mat(acol, { emit: '#ffd978', emitStr: 0.05, unique: true }),
+      door = mat('#5a626c'), duct = mat('#9aa3b0', { rough: 0.45, metal: 0.3 });
+    box([0, 0, 0.02], [0.76, 0.64, 0.04], kerb);
+    box([0, 0, 0.19], [0.66, 0.54, 0.30], wall);
+    box([0, 0, 0.355], [0.70, 0.58, 0.03], roofm);          // flat roof cap
+    box([0, -0.277, 0.325], [0.66, 0.016, 0.03], acc);      // fascia stripe
+    // shopfront: one wide pane in three bays, plus a glazed entrance door
+    box([-0.10, -0.272, 0.175], [0.34, 0.012, 0.21], win);
+    for (const mx of [-0.16, -0.04]) box([mx, -0.276, 0.175], [0.012, 0.02, 0.21], trim);
+    box([-0.10, -0.274, 0.055], [0.36, 0.014, 0.03], trim);
+    box([0.19, -0.273, 0.15], [0.14, 0.012, 0.22], win);
+    // awning: 22° slope, so the rear edge buries itself in the wall above the glazing
+    box([0, -0.348, 0.266], [0.56, 0.18, 0.022], acc, [22, 0, 0]);
+    box([0, -0.432, 0.210], [0.56, 0.014, 0.05], trim);     // valance off the front lip
+    box([0, -0.300, 0.375], [0.42, 0.035, 0.09], acc);      // sign board on the parapet
+    box([0, -0.320, 0.378], [0.32, 0.012, 0.055], sign);
+    box([0.334, -0.06, 0.13], [0.012, 0.14, 0.18], door);   // service door down the side
+    box([0.334, 0.14, 0.24], [0.012, 0.20, 0.08], win);
+    box([0.16, 0.14, 0.395], [0.18, 0.16, 0.05], duct);     // roof plant
+    cyl([-0.18, 0.15, 0.395], 0.03, 0.05, duct, null, true);
+    rec.winMats.push(win, sign);
+  }
+
+  function b_townhouse(rec, seed) {
+    const WALLS = ['#b06a4e', '#c9a878', '#9fa6ae', '#e3d6bd', '#7f9070', '#8e7f95'];
+    const wall = mat(WALLS[seed % WALLS.length]),
+      roofm = mat((seed >>> 5) % 2 ? '#4e5560' : '#5b4a44'),
+      trim = mat('#e7e2d6', { rough: 0.7 }),
+      brick = mat('#8a5a4a', { rough: 0.8 }),
+      door = mat('#5c3f2e'),
+      win = mat('#e8d889', { emit: '#ffd978', emitStr: 0.05, unique: true });
+    const mansard = ((seed >>> 3) & 1) === 1;      // silhouette, kept off the colour bits
+
+    box([0, 0, 0.0375], [0.46, 0.66, 0.075], trim);     // plinth course
+    box([0, 0, 0.33], [0.42, 0.62, 0.66], wall);        // three narrow storeys
+    box([0, 0, 0.675], [0.47, 0.67, 0.04], trim);       // cornice
+    if (mansard) {
+      // flat-topped mansard: four panels leaning in 20°, deck on top
+      box([0, -0.313, 0.755], [0.48, 0.02, 0.128], roofm, [-20, 0, 0]);
+      box([0, 0.313, 0.755], [0.48, 0.02, 0.128], roofm, [20, 0, 0]);
+      box([0.213, 0, 0.755], [0.02, 0.68, 0.128], roofm, [0, -20, 0]);
+      box([-0.213, 0, 0.755], [0.02, 0.68, 0.128], roofm, [0, 20, 0]);
+      box([0, 0, 0.8325], [0.40, 0.60, 0.035], roofm);
+      box([0, -0.327, 0.760], [0.10, 0.02, 0.075], win, [-20, 0, 0]);   // dormer, proud of the slope
+    } else {
+      prism([0, 0, 0.695], [0.47, 0.67, 0.155], roofm);  // steep gable to the street
+      box([0, -0.339, 0.745], [0.09, 0.02, 0.07], win);  // attic light
+    }
+    box([0, 0.22, 0.755], [0.10, 0.10, 0.32], brick);
+    box([0, 0.22, 0.928], [0.13, 0.13, 0.03], trim);
+
+    // stoop: three slabs, each stepping back to the front wall at y=-0.31
+    for (let s = 0; s < 3; s++) {
+      const f = -0.44 + s * 0.045;
+      box([-0.09, (f - 0.31) / 2, 0.0225 + s * 0.045], [0.20, -0.31 - f, 0.045], trim);
+    }
+    box([-0.09, -0.313, 0.2175], [0.15, 0.02, 0.165], door);
+    box([0.105, -0.313, 0.235], [0.085, 0.015, 0.13], win);
+    for (const z of [0.415, 0.585]) for (const x of [-0.105, 0.105])
+      box([x, -0.313, z], [0.085, 0.015, 0.13], win);
+    box([0.212, -0.04, 0.5], [0.015, 0.10, 0.14], win);
+    rec.winMats.push(win);
+  }
+
+  // Building kinds that are authored with an entrance and should therefore be
+  // turned to face the road serving them. Power plants are omitted: they are
+  // sited by resource and read fine from any angle.
+  const FRONTS_STREET = new Set(['home', 'apartment', 'townhouse', 'shop', 'office',
+    'civic', 'warehouse', 'datacenter']);
+
   const BUILDERS = {
     solar: b_solar, rooftop: b_rooftop, wind: b_wind, geothermal: b_geothermal,
     battery: b_battery, hydro: b_hydro, nuclear: b_nuclear, gas: b_gas,
     peaker: b_peaker, coal: b_coal, oil: b_oil, datacenter: b_datacenter,
     home: b_home, apartment: b_apartment,
+    shop: b_shop, townhouse: b_townhouse, office: b_office,
+    civic: b_civic, warehouse: b_warehouse,
   };
 
   /* --------------------------- init / scene --------------------------- */
@@ -717,6 +929,9 @@ const R3D = (() => {
       new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.08 }));
     worldGroup.add(grid);
 
+    // --- roads on the reserved street lattice ---
+    addRoads(tiles, S);
+
     // --- decorations: trees on forest, rocks on mountain ---
     addDecorations(tiles);
 
@@ -756,6 +971,7 @@ const R3D = (() => {
     const trees = [];                              // {t, x, z, s, rot, conifer}
     for (const t of tiles) {
       if (t.building || t.occupied) continue;
+      if (t.street && ROAD_ON.has(t.type)) continue;   // not in the road
       const rule = TREE_RULES[t.type];
       if (!rule || rnd() > rule.chance) continue;
       const n = rule.count[0] + Math.floor(rnd() * (rule.count[1] - rule.count[0] + 1));
@@ -813,6 +1029,84 @@ const R3D = (() => {
   function seedRand(seed) {
     let s = seed >>> 0 || 1;
     return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  }
+
+  /* --------------------------- roads -----------------------------------
+     game.js reserves a lattice of tiles that nothing may be built on (see the
+     STREET GRID section there). Those reserved tiles are drawn here as an
+     actual road surface rather than left as bare ground: a pale sidewalk slab
+     over the full tile, a darker carriageway inset from it so the difference
+     reads as a kerb, and a dashed centre line on straight runs.
+
+     The carriageway is inset only ACROSS the road, never along it, so the
+     asphalt stays continuous down a street while the sidewalk forms unbroken
+     strips along the block edges. Junctions are paved corner to corner and get
+     no markings, which is what makes them read as junctions.
+
+     Three instanced meshes for the whole network, no per-tile objects. Roads
+     are laid on buildable ground only — water, mountain and forest have no
+     street grid, so a road never runs up a cliff or into a river. */
+  const ROAD_ON = new Set(['grass', 'desert', 'suburban', 'urban-medium', 'urban-dense', 'industrial']);
+  /* The sidewalk is a full-tile slab and the carriageway is inset on top of it,
+     so the carriageway must be the TALLER of the two or the sidewalk simply
+     buries it and every road renders as bare concrete. At this scale the height
+     step is far under a pixel anyway — the kerb reads from the colour boundary,
+     not from the geometry. */
+  const KERB_H = 0.040, ROAD_H = 0.052, LANE = 0.80;
+
+  function addRoads(tiles, S) {
+    const streets = tiles.filter(t => t.street && ROAD_ON.has(t.type));
+    if (!streets.length) return;
+    const at = (r, c) => (S.tiles[r] && S.tiles[r][c]) || null;
+    const paved = t => !!(t && t.street && ROAD_ON.has(t.type));
+
+    const walkMat = new THREE.MeshStandardMaterial({ color: srgb('#a8a49b'), roughness: 0.95 });
+    const roadMat = new THREE.MeshStandardMaterial({ color: srgb('#43434a'), roughness: 0.92 });
+    const markMat = new THREE.MeshStandardMaterial({ color: srgb('#e6e0cc'), roughness: 0.8 });
+
+    const walk = new THREE.InstancedMesh(new THREE.BoxGeometry(1, KERB_H, 1), walkMat, streets.length);
+    const road = new THREE.InstancedMesh(new THREE.BoxGeometry(1, ROAD_H, 1), roadMat, streets.length);
+    // up to two dashes per straight tile
+    const mark = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.012, 1), markMat, streets.length * 2);
+    walk.receiveShadow = true; road.receiveShadow = true;
+    walk.castShadow = false; road.castShadow = false; mark.castShadow = false;
+
+    const m = new THREE.Matrix4(), v = new THREE.Vector3(),
+      q = new THREE.Quaternion(), s3 = new THREE.Vector3();
+    let mi = 0;
+    streets.forEach((t, i) => {
+      const x = worldX(t.col), z = worldZ(t.row);
+      m.compose(v.set(x, KERB_H / 2, z), q.identity(), s3.set(1, 1, 1));
+      walk.setMatrixAt(i, m);
+
+      const runsZ = paved(at(t.row - 1, t.col)) || paved(at(t.row + 1, t.col));
+      const runsX = paved(at(t.row, t.col - 1)) || paved(at(t.row, t.col + 1));
+      const junction = runsZ && runsX;
+      // inset across the road only, so the carriageway never breaks along it
+      const sx = junction ? 1 : (runsZ ? LANE : 1);
+      const sz = junction ? 1 : (runsX ? LANE : 1);
+      m.compose(v.set(x, ROAD_H / 2, z), q.identity(), s3.set(sx, 1, sz));
+      road.setMatrixAt(i, m);
+
+      if (!junction && (runsZ || runsX)) {
+        const dl = 0.30, dw = 0.055;
+        for (const off of [-0.22, 0.22]) {
+          if (runsZ) { v.set(x, ROAD_H + 0.006, z + off); s3.set(dw, 1, dl); }
+          else       { v.set(x + off, ROAD_H + 0.006, z); s3.set(dl, 1, dw); }
+          m.compose(v, q.identity(), s3);
+          mark.setMatrixAt(mi++, m);
+        }
+      }
+    });
+    // park the unused dash instances out of sight rather than leaving them at
+    // the origin, where they would stack into a bright blob at the map centre
+    const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let k = mi; k < mark.count; k++) mark.setMatrixAt(k, hidden);
+
+    walk.instanceMatrix.needsUpdate = true;
+    road.instanceMatrix.needsUpdate = true;
+    mark.instanceMatrix.needsUpdate = true;
+    worldGroup.add(walk); worldGroup.add(road); worldGroup.add(mark);
   }
 
   /* --------------------------- wind ------------------------------------
@@ -954,8 +1248,29 @@ const R3D = (() => {
         rec.hiddenProps.push(p);
       }
     }
-    if (key === 'home' || key === 'apartment')        // orientation variety
-      rec.group.rotation.y = (seed % 4) * Math.PI / 2;
+    /* Face the street. Buildings used to take a random quarter turn, which is
+       why a finished block looked like scattered furniture rather than an
+       address — real ones front onto the road they are served by. Every model
+       is authored with its entrance on blender -y, which maps to three +z, so
+       a building at rest faces the next row down; the yaw below turns that
+       front toward whichever neighbouring tile is carriageway. Buildings with
+       no road adjacent (deep infill) keep the default and read as backland. */
+    if (FRONTS_STREET.has(key)) {
+      const n = b.size || 1;
+      const isRoad = (r, c) => { const t2 = S.tiles[r] && S.tiles[r][c]; return !!(t2 && t2.street); };
+      let faceZ = 0, faceX = 0;
+      for (let k = 0; k < n; k++) {
+        if (isRoad(b.row + n, b.col + k)) faceZ = 1;
+        else if (isRoad(b.row - 1, b.col + k)) faceZ = -1;
+        if (isRoad(b.row + k, b.col + n)) faceX = 1;
+        else if (isRoad(b.row + k, b.col - 1)) faceX = -1;
+      }
+      // corner plots front onto one of the two streets, picked by the tile hash
+      if (faceZ && faceX) { if (seed & 1) faceZ = 0; else faceX = 0; }
+      if (faceX) rec.group.rotation.y = faceX > 0 ? Math.PI / 2 : -Math.PI / 2;
+      else if (faceZ < 0) rec.group.rotation.y = Math.PI;
+      else rec.group.rotation.y = 0;
+    }
     const s = Math.max(0.001, b.scale ?? 1);
     rec.group.scale.set(s, s, s);
     worldGroup.add(rec.group);

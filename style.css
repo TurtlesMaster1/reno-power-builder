@@ -148,6 +148,11 @@ body{
   position:absolute; top:16px; right:18px; color:var(--green);
   background:rgba(62,207,142,.12); padding:3px 8px; border-radius:20px;
 }
+/* sandbox reads as a tool, not a sixth city to beat */
+.sandbox-card{ border-style:dashed; border-color:var(--line-strong); }
+.sandbox-card:hover{ border-color:var(--amber); }
+.sandbox-card .difficulty{ color:var(--amber); }
+.sandbox-tag{ color:var(--amber); background:rgba(240,180,41,.12); }
 
 /* ---------- Game layout ------------------------------------------------
    Grid items default to min-width:auto, which lets a wide child (the build

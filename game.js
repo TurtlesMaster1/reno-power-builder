@@ -48,11 +48,21 @@ const PLANTS = {
   oil:      { name:'Oil / Diesel',   cat:'fossil', build:10e6, cap:800_000,   op:0.5e6,fuel:5e6,  co2:680_000,   size:1, h:80,  color:'#6e5a4a', tiles:['industrial','grass'] },
 };
 // non-plant building sprites
+/* Non-plant buildings. Everything except the data centre is fabric: it draws no
+   power of its own and carries no simulation state, it exists so that a grown
+   block looks like a neighbourhood instead of a field of identical houses.
+   `res` marks the ones that count as housing for the demand model. */
 const SPRITES = {
-  home:       { h:42,  color:'#c98a5a', size:1 },
-  apartment:  { h:92,  color:'#b07a52', size:1 },
+  home:       { h:42,  color:'#c98a5a', size:1, res:true },
+  townhouse:  { h:70,  color:'#b8815c', size:1, res:true },
+  apartment:  { h:92,  color:'#b07a52', size:1, res:true },
+  shop:       { h:34,  color:'#d6a24a', size:1 },
+  civic:      { h:82,  color:'#c58c5c', size:2 },
+  office:     { h:170, color:'#7e8b9c', size:2 },
+  warehouse:  { h:44,  color:'#dfe3e8', size:2 },
   datacenter: { h:70,  color:'#5566aa', size:3 },   // low, wide hyperscale shed
 };
+const RES_KINDS = new Set(Object.keys(SPRITES).filter(k => SPRITES[k].res));
 
 /* ----------------------------- TILE COLORS (minimap) ------------------- */
 const TILE_COLORS = {
@@ -117,13 +127,28 @@ const CITIES = {
     target:0.80, year_target:16, solarMult:0.70, windMult:1.40,
     win:"Fog City delivered 80% of its power from renewables, riding the Bay's wind and the Sierra's water.",
   },
+  /* Sandbox: flat open ground from edge to edge, unlimited funds, and no way
+     to win or lose. It exists to test the simulation and to try a build order
+     without committing to a 15-year campaign — every plant is free, so you can
+     put down a hundred of anything and watch what the grid does. The terrain is
+     deliberately featureless: no water, no mountains, no terrain bonuses, so
+     what you see is the model and nothing else. */
+  sandbox: {
+    key:'sandbox', name:'Sandbox', sub:'Flat ground · unlimited funds · no fail state',
+    generation:{ natural_gas:12_000_000, coal:4_000_000, solar:2_000_000, wind:2_000_000 },
+    homes_start:250_000, r_homes:0.045, dc_start:4, r_dc:0.060, mwh_home:11, mwh_dc:220_000,
+    baseline:0.12, morale_start:100, budget:1e12,
+    target:0.95, year_target:9999, solarMult:1.0, windMult:1.0,
+    sandbox:true,
+    win:"Sandbox: nothing to win here — that is the point.",
+  },
 };
 // Difficulty hint for cards. Stored as a count rather than a "★★☆" string: the
 // hollow star (U+2606) falls back to a filled glyph in the default Windows UI
 // font, so every city advertised the same three solid stars.
 const DIFFICULTY = { reno:{n:2, label:'Balanced'}, nyc:{n:3, label:'Hard (dense)'},
   seattle:{n:1, label:'Stay clean'}, la:{n:2, label:'Solar-rich'},
-  sf:{n:3, label:'Tight & pricey'} };
+  sf:{n:3, label:'Tight & pricey'}, sandbox:{n:0, label:'Free play'} };
 
 // Policy tags were bare colour words ("green"/"yellow"/"red") with no legend,
 // which meant nothing on their own and nothing at all to a colourblind player.
@@ -161,6 +186,14 @@ function newState(cityKey){
     // developer-mode overrides (see DEV PANEL section)
     dev:{ noBankrupt:false, freeBuild:false, freezeMorale:false, dcFreeze:false, homeFreeze:false },
   };
+  // Sandbox runs with the cheats already on: everything is free and the budget
+  // never binds, which is the whole point of it.
+  if(c.sandbox){ s.dev.freeBuild = true; s.dev.noBankrupt = true; }
+  // street-grid phase, keyed off the city name so no two cities share a grid
+  let h = 0;
+  for(let i=0;i<cityKey.length;i++) h = (h*31 + cityKey.charCodeAt(i)) & 0xffff;
+  s.streetOx = h % BLOCK_W;
+  s.streetOy = (h >> 4) % BLOCK_H;
   buildMap(s);
   placeStartingPlants(s);
   seedStartingHomes(s, 30);   // visual stand-ins for the existing housing stock
@@ -411,6 +444,49 @@ const CITY_MAPS = {
     'WWWWWWssssssssssssmmm...WWWssssssssssMMM',
     'WWWWWWssssssssssssmmm...WWWssssssssssMMM',
   ],
+  // Sandbox: nothing but open ground, in every direction.
+  sandbox: [
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+    '........................................',
+  ],
 };
 
 function buildMap(s){
@@ -423,6 +499,9 @@ function buildMap(s){
       const type = MAP_CHARS[ch] || 'grass';
       if(!(ch in MAP_CHARS)) console.warn(`map ${s.city.key}: bad tile '${ch}' at row ${r} col ${col}`);
       s.tiles[r][col] = { col, row:r, type, building:null, occupied:false,
+        // the renderer paves street tiles that fall on developable ground, so
+        // the gaps in the block structure read as roads rather than lawn
+        street: isStreet(s, col, r),
         nb: Math.floor(col/8)*100 + Math.floor(r/8) };
     }
   }
@@ -491,7 +570,11 @@ function findGrowthSpot(s, p){
    kind. Residential ('res') is kept a few tiles away from industrial ('ind' =
    data centers + power plants), and vice-versa, so neighborhoods don't mix. */
 function bgroupOf(kind, plantKey){
-  if(kind==='home'||kind==='apartment') return 'house';
+  // shops, townhouses, offices and civic buildings are all part of the
+  // residential fabric for zoning purposes — they belong on the same streets
+  if(kind==='home'||kind==='apartment'||kind==='townhouse'
+     ||kind==='shop'||kind==='office'||kind==='civic') return 'house';
+  if(kind==='warehouse') return 'dc';       // sheds belong with the industry
   if(kind==='datacenter') return 'dc';
   if(plantKey==='solar') return 'solar';   // utility solar farms — own zone
   if(plantKey==='wind')  return 'wind';     // wind farms — own zone
@@ -559,6 +642,27 @@ function siteScore(s, col, row, size, group){
   }
   return sc;
 }
+/* ----------------------------- STREET GRID ------------------------------
+   Cities are not solid masses of building. They are blocks separated by
+   streets, and that structure is most of what makes a settlement read as a
+   settlement rather than a heap — without it, compact growth just produces a
+   dense amorphous blob with a ragged edge.
+
+   Nothing is ever built on a street tile, so the gaps ARE the road network:
+   no extra geometry, no pathfinding, just a rule about where building is
+   allowed. The period is 5x4, which leaves 4x3 blocks — the largest footprint
+   in the game is 3x3, so every building still fits inside a block. The offset
+   is derived from the city name so the grids do not line up across cities. */
+const BLOCK_W = 5, BLOCK_H = 4;
+function isStreet(s, col, row){
+  return ((col + s.streetOx) % BLOCK_W) === 0 || ((row + s.streetOy) % BLOCK_H) === 0;
+}
+function offStreet(s, col, row, size){
+  for(let dr=0; dr<size; dr++) for(let dc=0; dc<size; dc++)
+    if(isStreet(s, col+dc, row+dr)) return false;
+  return true;
+}
+
 /* ----------------------------- URBAN FORM -------------------------------
    Cities do not grow by dropping a house on whichever free tile scores best
    in isolation — which is what the plain cluster score did, giving a spongy
@@ -576,7 +680,7 @@ function housingCentre(s){
   if(s._hcAt === s.buildings.length && s._hc) return s._hc;
   let n=0, cx=0, cy=0;
   for(const b of s.buildings){
-    if(b.kind!=='home' && b.kind!=='apartment') continue;
+    if(!RES_KINDS.has(b.kind)) continue;
     cx+=b.col; cy+=b.row; n++;
   }
   s._hc = n ? {col:cx/n, row:cy/n, n} : {col:GRID/2, row:GRID/2, n:0};
@@ -596,21 +700,54 @@ function alignScore(s, col, row, group){
   }
   return a;
 }
-// What kind of housing belongs here: dense core, detached edge.
+/* What gets built on a given plot.
+
+   A real street is not one building type repeated — it is houses with a corner
+   shop, a school every few blocks, flats where the land is worth more, towers
+   where it is worth most. `intensity` is a single 0..1 measure of how urban a
+   plot is (how central, how built-up, what the terrain was zoned for) and the
+   ladder below reads off it, so the mix shifts continuously from towers in the
+   middle to detached houses at the edge instead of switching abruptly.
+
+   Corner plots — those touching two streets — get the shops, which is where
+   corner shops actually are. */
 function houseKindFor(s, col, row){
   const t = s.tiles[row][col];
-  if(t.type==='urban-dense') return 'apartment';
   const hc = housingCentre(s);
   const d = Math.hypot(col-hc.col, row-hc.row);
   // clusterScore over a 5x5 window tops out around 24, so it has to be
-  // normalised — weighted raw it saturated the probability and produced a city
-  // that was 95% apartments everywhere, fringe included.
+  // normalised — weighted raw it saturated and produced a city that was 95%
+  // apartments everywhere, fringe included.
   const near = clusterScore(s, col, row, 1, 'house', 2) / 24;   // 0..1
-  let p = clamp(0.30 - d*0.050 + near*0.62, 0.02, 0.92);
-  if(t.type==='urban-medium') p *= 1.20;
-  else if(t.type==='suburban') p *= 0.40;                  // suburbs stay low-rise
-  else if(t.type==='grass' || t.type==='desert') p *= 0.55;
-  return Math.random() < p ? 'apartment' : 'home';
+  let intensity = clamp(0.34 - d*0.048 + near*0.62, 0, 1);
+  if(t.type==='urban-dense')  intensity = Math.max(intensity, 0.86);
+  else if(t.type==='urban-medium') intensity *= 1.20;
+  else if(t.type==='suburban') intensity *= 0.42;               // suburbs stay low-rise
+  else if(t.type==='grass' || t.type==='desert') intensity *= 0.58;
+
+  const r = Math.random();
+  // a corner plot on a busy street is where the shop goes
+  const corner = (isStreet(s,col-1,row) || isStreet(s,col+1,row))
+              && (isStreet(s,col,row-1) || isStreet(s,col,row+1));
+  if(corner && intensity > 0.18 && r < 0.42) return 'shop';
+  if(intensity > 0.62 && r < 0.30) return 'apartment';
+  if(intensity > 0.34 && r < 0.34) return 'townhouse';
+  if(intensity > 0.50 && r < 0.52) return 'apartment';
+  return 'home';
+}
+
+/* Buildings that occupy a whole 2x2 plot: an office tower downtown, a school
+   out in the neighbourhoods. Placed occasionally rather than every year, so
+   they stay landmarks rather than becoming the fabric themselves. */
+function bigKindFor(s){
+  const built = s.buildings;
+  const offices = built.filter(b=>b.kind==='office').length;
+  const civics  = built.filter(b=>b.kind==='civic').length;
+  const homes   = built.filter(b=>RES_KINDS.has(b.kind)).length;
+  // roughly one school per 22 dwellings, one tower per 30, downtown-weighted
+  if(civics * 22 < homes && Math.random() < 0.5) return 'civic';
+  if(offices * 30 < homes) return 'office';
+  return null;
 }
 /* Once the fringe runs out of room a real city builds UP, not further out.
    Converts detached homes in the densest, most central blocks into apartments
@@ -647,6 +784,7 @@ function findZonedSpot(s, p, group){
     for(let row=0; row<GRID-p.size+1; row++){
       for(let col=0; col<GRID-p.size+1; col++){
         if(!footprintFree(s,col,row,p.size,p)) continue;
+        if(!p.water && !offStreet(s,col,row,p.size)) continue;   // keep the roads clear
         if(avoidR>0 && !zoneClear(s,col,row,p.size,myZone,avoidR)) continue;
         // Street frontage is a residential idea: houses line up along a road,
         // power plants are sited by resource and grid access. Applying it to
@@ -901,6 +1039,14 @@ function spawnGrowth(dem){
     }
     placeBuildingObj(S, spot.col, spot.row, houseKindFor(S, spot.col, spot.row), null);
     S.homeSprites++;
+    // now and then the block gets a landmark instead of more of the same
+    if(S.homeSprites % 9 === 0){
+      const big = bigKindFor(S);
+      if(big){
+        const bs = findZonedSpot(S, {size:2}, 'house');
+        if(bs) placeBuildingObj(S, bs.col, bs.row, big, null);
+      }
+    }
   }
   const wantDC = Math.floor(dem.dcs) - c.dc_start;
   while(S.dcSprites < wantDC){
@@ -908,6 +1054,9 @@ function spawnGrowth(dem){
     if(!spot) break;
     placeBuildingObj(S, spot.col, spot.row, 'datacenter', null);
     S.dcSprites++;
+    // logistics follows the industry
+    const ws = findZonedSpot(S, {size:2}, 'dc');
+    if(ws) placeBuildingObj(S, ws.col, ws.row, 'warehouse', null);
     log(`A data center opened. Demand jumps by ${fmtMWh(c.mwh_dc*S.demandScale)}.`, 'warn');
   }
 }
@@ -1007,7 +1156,13 @@ function updateMorale(){
   else if(S.morale<20 && d<0) log(`Morale is critically low (${S.morale.toFixed(0)}%). Citizens are furious about prices/blackouts.`, 'bad');
 }
 
-function gameOver(win, msg){
+function gameOver(win, msg, force){
+  /* Sandbox is free play: no bankruptcy, no morale collapse, no blackout loss
+     and nothing to win. Guarding here rather than at each of the six call
+     sites means a new ending condition added later cannot accidentally end a
+     sandbox run. The dev panel passes force so it can still exercise the
+     overlay itself. */
+  if(S.city.sandbox && !force) return;
   S.over=true; S.paused=true;
   clearSave();                 // a finished campaign should not be resumable
   const box=document.getElementById('end-overlay');
@@ -1025,7 +1180,7 @@ function houseAt(tile){
     b = S.buildings.find(x => tile.col>=x.col && tile.col<x.col+x.size
                            && tile.row>=x.row && tile.row<x.row+x.size);
   }
-  return (b && (b.kind==='home'||b.kind==='apartment')) ? b : null;
+  return (b && RES_KINDS.has(b.kind)) ? b : null;
 }
 function tryUpgradeRooftop(tile, p){
   const b = houseAt(tile);
@@ -1236,7 +1391,7 @@ function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
 
 function updateHUD(){
   document.getElementById('hud-year').textContent=S.year;
-  document.getElementById('hud-budget').textContent=fmtMoney(S.budget);
+  document.getElementById('hud-budget').textContent = S.city.sandbox ? '∞' : fmtMoney(S.budget);
   document.getElementById('hud-budget').style.color = S.budget<0?'var(--red)':'';
   /* The bar FILL carries the state through its colour. The old stylesheet put a
      red-amber-green gradient inside the fill, which meant a nearly-empty morale
@@ -1568,12 +1723,21 @@ function buildCityCards(){
     card.setAttribute('role','button');
     card.setAttribute('aria-label',
       `Play ${c.name}. Starts at ${rp}% renewable, goal ${Math.round(c.target*100)}% by year ${c.year_target}.`);
-    card.innerHTML=`<h3>${c.name}</h3><div class="sub">${c.sub}</div>
+    card.innerHTML = c.sandbox
+      ? `<div class="resume-tag sandbox-tag">Sandbox</div>
+         <h3>${c.name}</h3><div class="sub">${c.sub}</div>
+         <div class="stat"><span>Terrain</span><b>Open, 40×40</b></div>
+         <div class="stat"><span>Budget</span><b>Unlimited</b></div>
+         <div class="stat"><span>Build cost</span><b>Free</b></div>
+         <div class="stat"><span>Fail states</span><b>None</b></div>
+         <div class="difficulty">▶ Free play &amp; testing</div>`
+      : `<h3>${c.name}</h3><div class="sub">${c.sub}</div>
       <div class="stat"><span>Start renewable</span><b>${rp}%</b></div>
       <div class="stat"><span>Goal</span><b>${Math.round(c.target*100)}% / Yr ${c.year_target}</b></div>
       <div class="stat"><span>Elec. rate</span><b>$${c.baseline.toFixed(2)}/kWh</b></div>
       <div class="stat"><span>Budget</span><b>$${(c.budget/1e6).toFixed(0)}M</b></div>
       <div class="difficulty">${stars(DIFFICULTY[key].n)} ${DIFFICULTY[key].label}</div>`;
+    if(c.sandbox) card.classList.add('sandbox-card');
     card.onclick=()=>startGame(key);
     card.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); startGame(key); } };
     wrap.appendChild(card);
@@ -1812,8 +1976,8 @@ function wireDevPanel(p){
   p.querySelectorAll('[data-spd]').forEach(b=>b.onclick=()=>need(()=>setSpeed(+b.dataset.spd)));
   p.querySelector('#dev-spawn-home').onclick=()=>need(devSpawnHome);
   p.querySelector('#dev-spawn-dc').onclick=()=>need(devSpawnDC);
-  p.querySelector('#dev-win').onclick=()=>need(()=>{ S.won=true; gameOver(true, S.city.win); });
-  p.querySelector('#dev-lose').onclick=()=>need(()=>gameOver(false,'Developer ended the game.'));
+  p.querySelector('#dev-win').onclick=()=>need(()=>{ S.won=true; gameOver(true, S.city.win, true); });
+  p.querySelector('#dev-lose').onclick=()=>need(()=>gameOver(false,'Developer ended the game.', true));
 }
 
 // reflect current state into the controls (called on open / new game)

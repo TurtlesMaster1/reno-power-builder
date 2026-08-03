@@ -139,6 +139,13 @@ console.log('\nReno Power Builder — headless simulation checks\n');
 
 const api = loadGame();
 const CITY_KEYS = Object.keys(api.CITIES);
+/* Sandbox is free play: unlimited funds, no win and no fail state, and a
+   deliberately unreachable target year. Campaign checks (winnability, capital,
+   passive-loss, the demolish exploit) are meaningless there, and simulating to
+   its year_target would run ten thousand in-game years. It still goes through
+   startup, numeric stability and the save round-trip, which is where it can
+   actually break. */
+const CAMPAIGN_KEYS = CITY_KEYS.filter(k => !api.CITIES[k].sandbox);
 
 /* ---- 1. every city boots into a survivable state ---- */
 console.log('Startup:');
@@ -161,7 +168,7 @@ for (const key of CITY_KEYS) {
 
 /* ---- 2. doing nothing must eventually cost you the city ---- */
 console.log('\nDo-nothing run (no builds, no policies, baseline price):');
-for (const key of CITY_KEYS) {
+for (const key of CAMPAIGN_KEYS) {
   const r = simulate(api, key, 25);
   const outcome = r.won ? 'WON' : r.over ? 'LOST' : 'still running';
   check(`${key}: passive play does not coast to a win`, !r.won,
@@ -225,7 +232,7 @@ console.log('\nRenewable-metric integrity:');
 /* ---- 5. a win must actually be reachable ----
    Build out renewables with an unlimited budget and confirm the win fires. */
 console.log('\nWin reachability (sandbox budget):');
-for (const key of CITY_KEYS) {
+for (const key of CAMPAIGN_KEYS) {
   if (api.reseed) api.reseed(0x2f6e2b1);
   api.S = api.newState(key);
   const S = api.S;
@@ -339,7 +346,7 @@ function greedyPlayer(api, S) {
 }
 
 console.log('\nWinnability by a greedy player (real budget, real rules):');
-for (const key of CITY_KEYS) {
+for (const key of CAMPAIGN_KEYS) {
   const city = api.CITIES[key];
   const r = simulate(api, key, city.year_target + 1, { onYear: (S, a) => greedyPlayer(a, S) });
   const S = r.S;
@@ -358,7 +365,7 @@ for (const key of CITY_KEYS) {
 console.log('\nCapital required vs available:');
 {
   const rows = [];
-  for (const key of CITY_KEYS) {
+  for (const key of CAMPAIGN_KEYS) {
     const city = api.CITIES[key];
     // (a) cost of a winning build-out, with money removed as a constraint
     if (api.reseed) api.reseed(0x2f6e2b1);
@@ -405,7 +412,7 @@ console.log('\nCapital required vs available:');
    built. Seattle went 91.8% -> 100% for one $6M click. Check that clearing the
    fossil fleet on turn one no longer wins the game outright. */
 console.log('\nDemolish-to-win exploit:');
-for (const key of CITY_KEYS) {
+for (const key of CAMPAIGN_KEYS) {
   let wonInstantly = false, detail = '';
   for (const t0 of [0, 0.15, 0.30, 0.45]) {     // solar output changes the outcome
     if (api.reseed) api.reseed(0x2f6e2b1);
