@@ -54,18 +54,29 @@ Requires a browser with WebGL (any current Chrome, Firefox, Edge, or Safari).
 
 ## Controls
 
-| Action | Input |
-|---|---|
-| Pan the map | Drag with the mouse, or **arrow keys** / **WASD** |
-| Zoom | Scroll wheel, or **+** / **−** |
-| Re-centre the map | **C** |
-| Place a building | Pick it from the bottom bar, then click a tile |
-| Cancel placement | **Esc** |
-| Simulation speed | **0** pause · **1** normal · **2** double · **4** quadruple |
-| Demolish | Demolish tab, then click a building (costs 20% of build price) |
+| Action | Mouse / touch | Keyboard |
+|---|---|---|
+| Pan the map | Drag | **arrow keys** or **WASD** |
+| Zoom | Scroll wheel · pinch | **+** / **−** |
+| Re-centre the map | — | **C** |
+| Place a building | Pick it from the bottom bar, then click a tile | **Tab** to a card, **Enter**, then click |
+| Cancel placement | — | **Esc** |
+| Simulation speed | Buttons in the top bar | **0** pause · **1** normal · **2** double · **4** quadruple |
+| Demolish | Demolish tab, then click a building | — |
 
-The game pauses itself if you switch away from the tab, so you can't lose a city while
-you're reading something else.
+Demolishing a plant costs 20% of its build price. The game plays with a mouse, on a
+touchscreen, or from the keyboard alone.
+
+**It saves as you go.** Progress is written at every year boundary and whenever you leave
+the tab, and the city-select screen offers to resume. The simulation also pauses itself
+when the tab is hidden, so you can't lose a city while you're reading something else.
+
+### Winning
+
+Reaching the renewable target is not enough on its own — you have to **hold it for three
+consecutive years without a blackout**. Renewable *capacity* is easy to claim on paper;
+capacity you can actually dispatch after sunset is the hard part, and that is the point the
+game is making. Miss the target year and the campaign ends.
 
 ---
 
@@ -125,6 +136,28 @@ lib/three.min.js    Three.js r15x (vendored, MIT)
 assets/             source art packs (see Credits)
 tools/              Python asset pipeline — see below
 ```
+
+### `tools/simtest.mjs` — headless simulation tests
+
+`game.js` is a browser script, so the simulation normally can't be tested without a
+browser. `tools/simtest.mjs` stubs the DOM and the renderer, evaluates `game.js` in a Node
+VM context, and drives `newState` / `update` / `yearEnd` directly — which turns balance
+questions into arithmetic:
+
+```bash
+node tools/simtest.mjs            # 65 checks
+node tools/simtest.mjs --verbose  # plus a year-by-year ledger per city
+```
+
+It covers startup sanity for every city, that passive play can't coast to a win, that
+revenue scales with the customer base, that saves round-trip exactly, that the
+demolish-to-win exploit stays closed, and that no NaN can reach the HUD under stress. It
+also reports how much capital a winning build-out costs against how much each city
+actually earns.
+
+Two real bugs were found by these tests rather than by playing: `restoreState` rebuilt
+generation before demand, so a resumed grid came back with its battery storage idle; and
+the win condition could be satisfied on a single frame by demolishing fossil plants.
 
 ### `tools/` — the art pipeline
 
