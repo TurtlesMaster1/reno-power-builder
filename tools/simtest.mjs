@@ -358,6 +358,31 @@ console.log('\nCapital required vs available:');
   }
 }
 
+/* ---- 5e. the demolish-to-win exploit must be closed ----
+   renewPct is a ratio of nameplate capacity, so deleting fossil plants shrinks
+   the denominator and the renewable share leaps without a clean megawatt being
+   built. Seattle went 91.8% -> 100% for one $6M click. Check that clearing the
+   fossil fleet on turn one no longer wins the game outright. */
+console.log('\nDemolish-to-win exploit:');
+for (const key of CITY_KEYS) {
+  let wonInstantly = false, detail = '';
+  for (const t0 of [0, 0.15, 0.30, 0.45]) {     // solar output changes the outcome
+    api.S = api.newState(key);
+    const S = api.S;
+    S.time = t0 * api.YEAR_SECONDS;
+    api.update(1 / 30);
+    const before = S.renewPct;
+    for (const b of S.buildings.filter(b => b.kind === 'plant' && api.PLANTS[b.plant].co2 > 0)) {
+      S.budget += 1e9;                          // afford every demolition
+      api.tryDemolish(S.tiles[b.row][b.col]);
+    }
+    api.recalcGeneration(S);
+    for (let i = 0; i < 90 && !S.over; i++) api.update(1 / 30);
+    if (S.won) { wonInstantly = true; detail = `t=${t0}: ${pct(before)} -> ${pct(S.renewPct)}, won in year ${S.year}`; break; }
+  }
+  check(`${key}: clearing the fossil fleet does not instantly win`, !wonInstantly, detail);
+}
+
 /* ---- 5d. a save must round-trip exactly ----
    S.tiles and S.buildings share object references, so a naive JSON dump would
    duplicate every building and desync the map from the simulation. Confirm the

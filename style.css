@@ -109,7 +109,10 @@ body{
 
 #map-wrap{ grid-area:map; position:relative; overflow:hidden; background:#0a0e18;
   min-width:0; min-height:0; }
-#map{ position:absolute; inset:0; width:100%; height:100%; cursor:grab; }
+/* touch-action:none hands every touch gesture to the pointer handlers instead of
+   letting the browser scroll/zoom the page out from under the map */
+#map{ position:absolute; inset:0; width:100%; height:100%; cursor:grab;
+  touch-action:none; }
 #map.placing{ cursor:crosshair; }
 #map.grabbing{ cursor:grabbing; }
 #map-tint{ position:absolute; inset:0; pointer-events:none; z-index:2; }
@@ -143,8 +146,10 @@ body{
 .build-items::-webkit-scrollbar-thumb{ background:var(--line); border-radius:4px; }
 .build-card{ width:150px; flex:none; background:var(--panel); border:1px solid var(--line);
   border-radius:10px; padding:10px; cursor:pointer; transition:.12s; display:flex;
-  flex-direction:column; gap:3px; }
+  flex-direction:column; gap:3px; text-align:left; color:inherit;
+  font:inherit; font-size:inherit; }
 .build-card:hover{ border-color:var(--accent); transform:translateY(-2px); }
+.build-card:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
 .build-card.selected{ border-color:var(--gold); box-shadow:0 0 0 1px var(--gold); }
 .build-card.disabled{ opacity:.45; cursor:not-allowed; }
 .bc-top{ display:flex; align-items:center; gap:7px; }

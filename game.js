@@ -21,6 +21,10 @@ const YEAR_SECONDS = 18;          // one in-game year (one day/night cycle)
        1.00 / $0M  -> bankrupt around yr 6            (unwinnable without a rate rise) */
 const REVENUE_MARGIN = 1.12;
 const REVENUE_FLOOR  = 2e6;
+
+// Consecutive blackout-free years the renewable target must be held to win.
+// Anything less lets a player win on a single frame's worth of a ratio.
+const WIN_HOLD_YEARS = 3;
 const RENEW_SOURCES = new Set(['solar','wind','geothermal','hydro','rooftop','micro_hydro']);
 
 /* ----------------------------- PLANT TYPES ----------------------------- */
@@ -134,6 +138,7 @@ function newState(cityKey){
     gen:0, renewGen:0, cleanGen:0, demand:0, co2:0, served:1, deficitPct:0, renewPct:0,
     blackoutTimer:0, blackoutSet:new Set(), blackout:false,
     yrSold:0, yrHours:0,        // energy actually billed this year (see yearEnd)
+    targetHeldYears:0,          // consecutive clean years at/above the target
     homeSprites:0, dcSprites:0, dcRate:c.r_dc, homeRate:c.r_homes,
     homesNow:c.homes_start, dcsNow:c.dc_start, blackoutYear:0,
     batterySoC:0.6, batteryStore:0, batteryDispatch:0,
@@ -751,8 +756,15 @@ function update(dt){
   const yr = Math.floor(S.time/YEAR_SECONDS)+1;
   if(yr>S.year){ S.year=yr; yearEnd(); }
 
-  // continuous win check
-  if(!S.won && S.renewPct>=S.city.target && S.year<=S.city.year_target){
+  // Win check. This used to fire the instant renewPct crossed the target, on any
+  // frame — which made the game winnable in about ten seconds by opening the
+  // Demolish tab and deleting the starting fossil plants: renewPct is a ratio of
+  // nameplate capacity, so removing fossil capacity shrinks the denominator and
+  // the share jumps without a single clean megawatt being built. In Seattle one
+  // $6M click took it from 91.8% to 100%. Winning now means HOLDING the target
+  // for WIN_HOLD_YEARS consecutive years on a grid that stayed up (see yearEnd),
+  // so a demolition spree blacks the city out instead of winning it.
+  if(!S.won && S.targetHeldYears>=WIN_HOLD_YEARS && S.year<=S.city.year_target){
     S.won=true; gameOver(true, S.city.win);
   }
   // ...and the deadline. Without this the game silently became unwinnable the
@@ -798,6 +810,16 @@ function yearEnd(){
   S.fuelMult = clamp(S.fuelMult*(1+(Math.random()-0.5)*0.18), 0.6, 1.7);
   // Growth outlook: development responds to conditions (dev sliders freeze it)
   const outage = Math.min(1, S.blackoutYear/YEAR_SECONDS);  // fraction of the year spent in blackout
+
+  // Progress toward the win: the target has to be held on a grid that stayed up
+  // all year. A year with any blackout resets the streak, so capacity you cannot
+  // actually dispatch after dark never counts toward the goal.
+  const heldThisYear = S.renewPct >= S.city.target && outage === 0;
+  S.targetHeldYears = heldThisYear ? S.targetHeldYears + 1 : 0;
+  if(heldThisYear && S.targetHeldYears < WIN_HOLD_YEARS)
+    log(`Target held for ${S.targetHeldYears} of ${WIN_HOLD_YEARS} years — keep the grid clean and stable.`, 'good');
+  else if(!heldThisYear && S.renewPct >= S.city.target && outage > 0)
+    log(`${Math.round(S.renewPct*100)}% renewable, but blackouts this year reset your streak.`, 'bad');
   if(!S.dev.homeFreeze){
     let r = S.city.r_homes;
     r -= (S.price - S.city.baseline) * 0.15;   // pricey power pushes families away
@@ -975,7 +997,7 @@ function serializeState(s){
     homesNow:s.homesNow, dcsNow:s.dcsNow, homeRate:s.homeRate, dcRate:s.dcRate,
     homeSprites:s.homeSprites, dcSprites:s.dcSprites,
     batterySoC:s.batterySoC, blackoutYear:s.blackoutYear,
-    bankruptYears:s.bankruptYears,
+    bankruptYears:s.bankruptYears, targetHeldYears:s.targetHeldYears,
     peakShave:s.peakShave, moraleBuffer:s.moraleBuffer,
     nuclearUnlocked:s.nuclearUnlocked, coalBanned:s.coalBanned,
     policies:[...s.policies],
@@ -1020,7 +1042,7 @@ function restoreState(d){
   }
   const scalars = ['time','year','speed','budget','morale','price','fuelMult','demandMult',
     'homesNow','dcsNow','homeRate','dcRate','homeSprites','dcSprites','batterySoC',
-    'blackoutYear','bankruptYears','peakShave','moraleBuffer','nuclearUnlocked','coalBanned'];
+    'blackoutYear','bankruptYears','targetHeldYears','peakShave','moraleBuffer','nuclearUnlocked','coalBanned'];
   for(const k of scalars) if(d[k]!==undefined) s[k]=d[k];
   s.policies = new Set(d.policies||[]);
   recomputePolicyAnnual(s);
@@ -1110,7 +1132,12 @@ function updateHUD(){
   document.getElementById('hud-morale-fill').style.width=mn+'%';
   document.getElementById('hud-renew-num').textContent=Math.round(S.renewPct*100)+'%';
   document.getElementById('hud-renew-fill').style.width=Math.round(S.renewPct*100)+'%';
-  document.getElementById('hud-target').textContent=Math.round(S.city.target*100)+'% by Yr '+S.city.year_target;
+  // show progress toward the hold requirement, not just the raw target
+  const tgt=document.getElementById('hud-target');
+  tgt.textContent = S.targetHeldYears>0
+    ? `held ${S.targetHeldYears}/${WIN_HOLD_YEARS} yrs at ${Math.round(S.city.target*100)}%`
+    : `${Math.round(S.city.target*100)}% by Yr ${S.city.year_target}`;
+  tgt.style.color = S.targetHeldYears>0 ? 'var(--green)' : '';
   document.getElementById('hud-supply').textContent=fmtMWh(S.gen);
   document.getElementById('hud-demand').textContent=fmtMWh(S.demand);
   const margin=S.gen-S.demand;
@@ -1153,8 +1180,10 @@ function refreshBuildMenu(){
     if(p.cat!==cat) continue;
     const locked = p.locked && !S.nuclearUnlocked;
     const cantAfford = S.budget<p.build && !S.dev.freeBuild;
-    const card=document.createElement('div');
+    const card=document.createElement('button');
+    card.type='button';
     card.className='build-card'+(S.placeMode===key?' selected':'')+((locked||cantAfford)?' disabled':'');
+    card.setAttribute('aria-pressed', S.placeMode===key?'true':'false');
     let lines = p.cap>0 ? `${fmtMWh(p.cap)}/yr` : (p.store?`stores ${fmtMWh(p.store)}`:'');
     let cost2 = p.fuel>0 ? `fuel ~${fmtMoney(p.fuel*S.fuelMult)}/yr` : `op ${fmtMoney(p.op)}/yr`;
     let extra = p.co2>0 ? `CO₂ ${fmtTons(p.co2)}/yr` : '0 CO₂';
@@ -1166,7 +1195,15 @@ function refreshBuildMenu(){
       <div class="bc-line">${lines} · ${p.upgrade?'house upgrade':p.size+'×'+p.size}</div>
       <div class="bc-line">${cost2}</div>
       <div class="bc-line">${extra}</div>`;
-    if(!locked) card.onclick=()=>{ S.placeMode = S.placeMode===key?null:key; updatePlaceHint(); refreshBuildMenu(); };
+    // A locked card used to be a dead click with no explanation. Say why.
+    card.onclick=()=>{
+      if(locked){ log(`${p.name} is locked — pass the Nuclear Approval policy to unlock it.`,'warn'); return; }
+      if(cantAfford){ log(`${p.name} costs ${fmtMoney(p.build)}; you have ${fmtMoney(S.budget)}.`,'bad'); return; }
+      S.placeMode = S.placeMode===key?null:key; updatePlaceHint(); refreshBuildMenu();
+    };
+    card.title = locked ? `Locked — pass the Nuclear Approval policy first`
+               : cantAfford ? `Costs ${fmtMoney(p.build)} — over budget`
+               : `${p.name} — ${fmtMoney(p.build)} to build`;
     wrap.appendChild(card);
   }
 }
@@ -1226,28 +1263,95 @@ function zoomCenter(f){
 }
 
 function setupInput(){
-  let dragging=false, dragMoved=false, lastX=0,lastY=0;
-  canvas.addEventListener('mousedown',e=>{ dragging=true; dragMoved=false; lastX=e.offsetX; lastY=e.offsetY; });
-  window.addEventListener('mouseup',e=>{
-    if(dragging && !dragMoved){
-      const tile=screenToTile(e.offsetX,e.offsetY);
-      if(tile && S.placeMode) tryPlace(tile);
+  /* ---- Pointer input.
+     This replaces the old mouse-only handling, which had four separate faults:
+       * dragMoved was set from the delta of a SINGLE mousemove, so a slow drag
+         panned the map while every step stayed under the 3px threshold — and
+         then spent money placing a building when the button came up.
+       * mouseup was bound to window and read e.offsetX, which is relative to
+         whatever element is under the cursor. Releasing over the HUD placed a
+         building at a wildly wrong tile.
+       * mouseup did not check e.button, so right- and middle-click both built.
+       * there was no touch handling at all, so the game was unplayable on a
+         tablet or touchscreen laptop.
+     Pointer events cover mouse, touch and pen at once; pointer capture keeps
+     every coordinate in the canvas' own space until the gesture ends. */
+  const DRAG_SLOP = 5;                    // px of total travel that still counts as a click
+  const pointers = new Map();             // active pointers, for pinch-zoom
+  let dragId=null, dragMoved=false, lastX=0, lastY=0, startX=0, startY=0, pinchDist=0;
+
+  const local = e => {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+
+  canvas.addEventListener('pointerdown', e=>{
+    const p = local(e);
+    pointers.set(e.pointerId, p);
+    if(pointers.size===2){                // second finger down: start a pinch
+      const [a,b] = [...pointers.values()];
+      pinchDist = Math.hypot(a.x-b.x, a.y-b.y);
+      dragId = null;                      // cancel the pan/click gesture
+      return;
     }
-    dragging=false; canvas.classList.remove('grabbing');
+    if(pointers.size>2 || e.button!==0) return;   // only the primary button builds
+    dragId = e.pointerId; dragMoved = false;
+    startX = lastX = p.x; startY = lastY = p.y;
+    canvas.setPointerCapture(e.pointerId);
   });
-  canvas.addEventListener('mousemove',e=>{
-    if(dragging){
-      const dx=e.offsetX-lastX, dy=e.offsetY-lastY;
-      if(Math.abs(dx)+Math.abs(dy)>3){ dragMoved=true; canvas.classList.add('grabbing'); }
-      R3D.pan(lastX, lastY, e.offsetX, e.offsetY);
-      lastX=e.offsetX; lastY=e.offsetY;
-    } else {
-      S.hover=screenToTile(e.offsetX,e.offsetY);
+
+  canvas.addEventListener('pointermove', e=>{
+    const p = local(e);
+    if(pointers.has(e.pointerId)) pointers.set(e.pointerId, p);
+
+    if(pointers.size===2){                // pinch to zoom
+      const [a,b] = [...pointers.values()];
+      const d = Math.hypot(a.x-b.x, a.y-b.y);
+      if(pinchDist>0 && d>0){
+        R3D.zoomAt((a.x+b.x)/2, (a.y+b.y)/2, d/pinchDist);
+        pinchDist = d;
+      }
+      return;
+    }
+    if(e.pointerId===dragId){
+      // measure travel from the ORIGIN, not from the previous event, so a slow
+      // drag is still recognised as a drag
+      if(Math.hypot(p.x-startX, p.y-startY) > DRAG_SLOP){
+        dragMoved = true; canvas.classList.add('grabbing');
+      }
+      R3D.pan(lastX, lastY, p.x, p.y);
+      lastX = p.x; lastY = p.y;
+      S.hover = screenToTile(p.x, p.y);
+    } else if(dragId===null){
+      S.hover = screenToTile(p.x, p.y);
     }
   });
+
+  const endPointer = e=>{
+    const wasDrag = e.pointerId===dragId;
+    pointers.delete(e.pointerId);
+    if(pointers.size<2) pinchDist = 0;
+    if(!wasDrag) return;
+    dragId = null;
+    canvas.classList.remove('grabbing');
+    try { canvas.releasePointerCapture(e.pointerId); } catch(err){}
+    if(e.type==='pointercancel' || dragMoved) return;   // a pan is not a click
+    if(e.button!==0 && e.pointerType==='mouse') return;
+    const p = local(e);
+    const tile = screenToTile(p.x, p.y);
+    if(tile && S && S.placeMode) tryPlace(tile);
+  };
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
+  // the highlight used to stick on the last hovered tile after leaving the map
+  canvas.addEventListener('pointerleave', ()=>{ if(dragId===null && S) S.hover=null; });
+  // right-click is a camera gesture here, not a context menu
+  canvas.addEventListener('contextmenu', e=>e.preventDefault());
+
   canvas.addEventListener('wheel',e=>{
     e.preventDefault();
-    R3D.zoomAt(e.offsetX, e.offsetY, e.deltaY<0?1.12:0.89);
+    const p = local(e);
+    R3D.zoomAt(p.x, p.y, e.deltaY<0?1.12:0.89);
   },{passive:false});
   /* ---- keyboard: the map was mouse-only, so a trackpad-less or keyboard-only
      player could not move the camera at all. Arrows/WASD pan, +/- zoom,
