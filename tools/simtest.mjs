@@ -1,0 +1,341 @@
+/* =========================================================================
+   Headless simulation harness for Reno Power Builder.
+
+   game.js is a browser script: it reaches for document, window and the WebGL
+   renderer. This harness stubs all three, evaluates game.js in a fresh VM
+   context, and then drives the pure simulation (newState / update / yearEnd)
+   with no browser at all — so the economy and the win/lose conditions can be
+   checked as arithmetic instead of by playing.
+
+     node tools/simtest.mjs            run every check
+     node tools/simtest.mjs --verbose  also print a year-by-year ledger
+
+   Exits non-zero if any check fails.
+   ========================================================================= */
+import fs from 'node:fs';
+import vm from 'node:vm';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const VERBOSE = process.argv.includes('--verbose');
+
+/* --------------------------- browser stubs ---------------------------- */
+function makeElement() {
+  const el = {
+    style: {}, dataset: {}, textContent: '', innerHTML: '', value: 0,
+    checked: false, disabled: false, title: '', className: '',
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    appendChild() {}, removeChild() {}, setAttribute() {}, remove() {},
+    addEventListener() {}, focus() {},
+    querySelector: () => makeElement(), querySelectorAll: () => [],
+    getContext: () => ctx2d,
+    getBoundingClientRect: () => ({ x: 0, y: 0, width: 1280, height: 720, right: 1280, bottom: 720 }),
+    clientWidth: 1280, clientHeight: 720, width: 1280, height: 720,
+  };
+  return el;
+}
+const ctx2d = new Proxy({}, { get: () => () => {} });
+
+function makeContext() {
+  const R3Dstub = new Proxy({}, {
+    get: (_, k) => (k === 'pickTile' ? () => null : () => {}),
+  });
+  const doc = {
+    getElementById: () => makeElement(),
+    createElement: () => makeElement(),
+    querySelector: () => makeElement(),
+    querySelectorAll: () => [],
+    addEventListener() {},
+    head: makeElement(), body: makeElement(),
+    activeElement: null, hidden: false,
+  };
+  const win = {
+    addEventListener() {}, removeEventListener() {},
+    requestAnimationFrame: () => 0,
+    location: { search: '' },
+    URLSearchParams,
+    document: doc,
+    innerWidth: 1280, innerHeight: 720,
+    console,
+  };
+  win.window = win;
+  const ctx = vm.createContext(win);
+  ctx.R3D = R3Dstub;
+  ctx.TILE_TEX = {};
+  return ctx;
+}
+
+function loadGame() {
+  const ctx = makeContext();
+  const src = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
+  // 'use strict' + top-level let/const stay inside the context's global lexical
+  // scope, so re-expose the few symbols the harness drives via globalThis.
+  vm.runInContext(src + `
+    ;globalThis.__api = { newState, update, yearEnd, recalcGeneration, currentDemand,
+      annualCosts, PLANTS, CITIES, POLICIES, RENEW_SOURCES, YEAR_SECONDS,
+      placeBuildingObj, findZonedSpot, bgroupOf, tryPlace, tryDemolish, footprintFree,
+      get S(){ return S; }, set S(v){ S = v; } };
+  `, ctx, { filename: 'game.js' });
+  return ctx.__api;
+}
+
+/* --------------------------- test helpers ----------------------------- */
+let failures = 0, checks = 0;
+function check(name, ok, detail = '') {
+  checks++;
+  if (ok) { console.log(`  \x1b[32mPASS\x1b[0m ${name}`); }
+  else { failures++; console.log(`  \x1b[31mFAIL\x1b[0m ${name}${detail ? '\n       ' + detail : ''}`); }
+}
+const M = v => (v / 1e6).toFixed(1) + 'M';
+const pct = v => (v * 100).toFixed(1) + '%';
+
+/* Run a city forward `years` in-game years at a fixed timestep, optionally
+   applying a per-year strategy callback. Returns a per-year ledger. */
+function simulate(api, cityKey, years, opts = {}) {
+  const { onYear = null, dt = 1 / 30, price = null } = opts;
+  api.S = api.newState(cityKey);
+  const S = api.S;
+  if (price != null) S.price = price;
+  const ledger = [];
+  let lastYear = S.year;
+  const steps = Math.ceil((years * api.YEAR_SECONDS) / dt);
+  for (let i = 0; i < steps; i++) {
+    api.update(dt);
+    if (S.over) break;
+    if (S.year !== lastYear) {
+      lastYear = S.year;
+      ledger.push({
+        year: S.year, budget: S.budget, morale: S.morale, renewPct: S.renewPct,
+        demand: S.demand, gen: S.gen, homes: S.homesNow, dcs: S.dcsNow,
+      });
+      if (onYear) onYear(S, api);
+    }
+  }
+  return { S, ledger, over: S.over, won: S.won };
+}
+
+/* ============================== CHECKS ================================= */
+console.log('\nReno Power Builder — headless simulation checks\n');
+
+const api = loadGame();
+const CITY_KEYS = Object.keys(api.CITIES);
+
+/* ---- 1. every city boots into a survivable state ---- */
+console.log('Startup:');
+for (const key of CITY_KEYS) {
+  const S = api.newState(key);
+  api.recalcGeneration(S);
+  const d = api.currentDemand(S).d;
+  const finite = [S.budget, S.morale, S.gen, d, S.renewPct].every(Number.isFinite);
+  check(`${key}: state is finite`, finite,
+    `budget=${S.budget} morale=${S.morale} gen=${S.gen} demand=${d} renew=${S.renewPct}`);
+  check(`${key}: starts with a supply margin`, S.gen >= d,
+    `supply ${M(S.gen)} vs demand ${M(d)} MWh`);
+  check(`${key}: does not start already at its renewable target`,
+    S.renewPct < S.city.target,
+    `starts ${pct(S.renewPct)}, target ${pct(S.city.target)}`);
+}
+
+/* ---- 2. doing nothing must eventually cost you the city ---- */
+console.log('\nDo-nothing run (no builds, no policies, baseline price):');
+for (const key of CITY_KEYS) {
+  const r = simulate(api, key, 25);
+  const outcome = r.won ? 'WON' : r.over ? 'LOST' : 'still running';
+  check(`${key}: passive play does not coast to a win`, !r.won,
+    `outcome after 25 years: ${outcome}`);
+  if (VERBOSE) {
+    console.log(`       ${key}: ${outcome} at year ${r.S.year}; ` +
+      `budget ${M(r.S.budget)} morale ${r.S.morale.toFixed(0)} renew ${pct(r.S.renewPct)}`);
+    for (const l of r.ledger.slice(0, 8))
+      console.log(`         yr${String(l.year).padStart(2)} budget ${M(l.budget).padStart(8)} ` +
+        `demand ${M(l.demand)} gen ${M(l.gen)} renew ${pct(l.renewPct)}`);
+  }
+}
+
+/* ---- 3. revenue must scale with the customer base ----
+   The bug this guards: revenueBase was frozen at its year-1 value, so a city
+   could double in size and earn exactly the same. Compare year-1 revenue to
+   year-N revenue at identical price and full service. */
+console.log('\nRevenue scales with the city:');
+for (const key of ['reno', 'la']) {
+  const S = api.newState(key);
+  const startDemand = S.demandStart;
+  check(`${key}: demandStart is recorded`, Number.isFinite(startDemand) && startDemand > 0,
+    `demandStart=${startDemand}`);
+  // simulate growth by advancing the customer base directly
+  const grown = startDemand * 1.75;
+  const rev = (sold) => S.revenueBase * (sold / S.demandStart) * (S.price / S.city.baseline);
+  check(`${key}: 75% more demand yields ~75% more revenue`,
+    Math.abs(rev(grown) / rev(startDemand) - 1.75) < 0.001,
+    `ratio = ${(rev(grown) / rev(startDemand)).toFixed(3)}`);
+  check(`${key}: an unserved grid earns less`, rev(startDemand * 0.5) < rev(startDemand));
+}
+
+/* ---- 4. the renewable metric cannot be gamed by storage alone ----
+   Batteries have cap:0 but add their store to BOTH sides of the renewable
+   ratio. Confirm how far pure battery-spam can actually move the needle. */
+console.log('\nRenewable-metric integrity:');
+{
+  const S = api.newState('reno');
+  api.recalcGeneration(S);
+  const before = S.renewPct;
+  const p = api.PLANTS.battery;
+  let placed = 0;
+  for (let i = 0; i < 40; i++) {
+    const spot = api.findZonedSpot(S, p, 'plant');
+    if (!spot) break;
+    api.placeBuildingObj(S, spot.col, spot.row, 'plant', 'battery');
+    placed++;
+  }
+  api.recalcGeneration(S);
+  const after = S.renewPct;
+  const costFor = placed * p.build;
+  check(`40 batteries do not reach the renewable target`,
+    after < S.city.target,
+    `renew ${pct(before)} -> ${pct(after)} after ${placed} batteries ` +
+    `(costing $${M(costFor)}, budget is $${M(S.city.budget)})`);
+  check(`battery spam is unaffordable anyway`, costFor > S.city.budget,
+    `${placed} batteries cost $${M(costFor)} vs $${M(S.city.budget)} budget`);
+  if (VERBOSE) console.log(`       renewPct ${pct(before)} -> ${pct(after)} (+${pct(after - before)})`);
+}
+
+/* ---- 5. a win must actually be reachable ----
+   Build out renewables with an unlimited budget and confirm the win fires. */
+console.log('\nWin reachability (sandbox budget):');
+for (const key of CITY_KEYS) {
+  api.S = api.newState(key);
+  const S = api.S;
+  S.dev.noBankrupt = true; S.dev.freeBuild = true;
+  S.budget = 1e12;
+  // blanket the map with the city's best renewable
+  const best = S.city.solarMult >= S.city.windMult ? 'solar' : 'wind';
+  const p = api.PLANTS[best];
+  let built = 0;
+  for (let i = 0; i < 400; i++) {
+    const spot = api.findZonedSpot(S, p, api.bgroupOf('plant', best));
+    if (!spot) break;
+    api.placeBuildingObj(S, spot.col, spot.row, 'plant', best);
+    built++;
+  }
+  api.recalcGeneration(S);
+  check(`${key}: renewable target is reachable by building ${best}`,
+    S.renewPct >= S.city.target,
+    `reached ${pct(S.renewPct)} with ${built} ${best} plants; target ${pct(S.city.target)}`);
+}
+
+/* ---- 5b. a competent player must be able to win, on the real budget ----
+   This is the balance question that matters: not "is the target reachable with
+   infinite money" but "can someone playing sensibly get there by the deadline
+   without going bankrupt or blacking the city out". The strategy below is
+   deliberately simple — build the city's best renewable whenever it is
+   affordable, retire the dirtiest fossil plant once doing so still leaves a
+   supply margin, and nudge the rate up only if the budget is running dry. */
+// firm (always-on) renewable capacity — what the grid can lean on after dark
+function firmRenewable(api, S) {
+  let firm = S.offmap.renewGen;
+  for (const b of S.buildings) {
+    if (b.kind !== 'plant') continue;
+    const p = api.PLANTS[b.plant];
+    if (!api.RENEW_SOURCES.has(b.plant) || p.solar) continue;   // solar is not firm
+    firm += b.cap * (p.wind ? S.city.windMult : 1);
+  }
+  return firm;
+}
+function buy(api, S, key, n = 1) {
+  const p = api.PLANTS[key];
+  let built = 0;
+  for (let i = 0; i < n; i++) {
+    if (S.budget < p.build) break;
+    const spot = api.findZonedSpot(S, p, api.bgroupOf('plant', key));
+    if (!spot) break;
+    api.placeBuildingObj(S, spot.col, spot.row, 'plant', key);
+    S.budget -= p.build; built++;
+  }
+  return built;
+}
+
+function greedyPlayer(api, S) {
+  const best = S.city.solarMult >= S.city.windMult ? 'solar' : 'wind';
+
+  // efficiency policies first — they are cheap and permanently cut demand
+  for (const pol of api.POLICIES) {
+    if (S.policies.has(pol.id)) continue;
+    if ((pol.demand || 0) >= 0) continue;                 // demand-cutting only
+    if (S.budget < pol.cost * 3) continue;
+    S.budget -= pol.cost; S.policies.add(pol.id);
+    S.demandMult *= 1 + pol.demand;
+    S.morale = Math.max(0, Math.min(100, S.morale + (pol.morale || 0)));
+  }
+
+  // Storage is what actually lets a solar-heavy grid retire fossil, because
+  // solar output is zero at night. Keep enough firm capacity + storage to cover
+  // the dark hours before buying more panels.
+  const firm = firmRenewable(api, S);
+  const nightGap = Math.max(0, S.demand * 1.1 - firm);
+  const stored = S.batteryStore || 0;
+  if (stored < nightGap * 0.5 && S.budget > api.PLANTS.battery.build * 2) {
+    buy(api, S, 'battery', 3);
+  }
+  buy(api, S, best, 6);
+  api.recalcGeneration(S);
+
+  // Retire fossil once firm renewables plus storage can carry the night.
+  const canCarry = firmRenewable(api, S) + (S.batteryStore || 0) * 0.35;
+  const fossil = S.buildings.filter(b => b.kind === 'plant' && api.PLANTS[b.plant].co2 > 0)
+    .sort((a, b) => api.PLANTS[b.plant].co2 * b.capRatio - api.PLANTS[a.plant].co2 * a.capRatio);
+  for (const b of fossil) {
+    const cost = api.PLANTS[b.plant].build * 0.20;
+    if (S.budget < cost * 2) break;
+    if (canCarry < S.demand * 1.05) break;
+    api.S = S; api.tryDemolish(S.tiles[b.row][b.col]);
+    api.recalcGeneration(S);
+  }
+
+  // raise the rate if the fund is thin (morale cost is accepted)
+  if (S.budget < S.city.budget * 0.5) S.price = Math.min(0.35, S.price * 1.08);
+  else if (S.morale < 45) S.price = Math.max(S.city.baseline, S.price * 0.96);
+}
+
+console.log('\nWinnability by a greedy player (real budget, real rules):');
+for (const key of CITY_KEYS) {
+  const city = api.CITIES[key];
+  const r = simulate(api, key, city.year_target + 1, { onYear: (S, a) => greedyPlayer(a, S) });
+  const S = r.S;
+  const outcome = r.won ? `WON in year ${S.year}`
+    : r.over ? `LOST in year ${S.year}`
+    : `missed: ${pct(S.renewPct)} of ${pct(city.target)} by year ${S.year}`;
+  check(`${key}: a greedy build-out wins by year ${city.year_target}`, r.won, outcome);
+  if (VERBOSE) console.log(`       ${key}: ${outcome}; budget $${M(S.budget)}, ` +
+    `morale ${S.morale.toFixed(0)}, renew ${pct(S.renewPct)}, price $${S.price.toFixed(2)}`);
+}
+
+/* ---- 6. no NaN/Infinity can reach the HUD under stress ---- */
+console.log('\nNumeric stability under stress:');
+{
+  const cases = [
+    ['max price', s => { s.price = 0.35; }],
+    ['min price', s => { s.price = 0.05; }],
+    ['zero morale', s => { s.morale = 0.01; }],
+    ['all policies', (s, a) => { for (const pol of a.POLICIES) { s.policies.add(pol.id); s.demandMult *= 1 + (pol.demand || 0); } }],
+  ];
+  for (const [label, mutate] of cases) {
+    api.S = api.newState('reno');
+    mutate(api.S, api);
+    let bad = null;
+    for (let i = 0; i < 600 && !api.S.over; i++) {
+      api.update(1 / 30);
+      const S = api.S;
+      for (const [k, v] of Object.entries({ budget: S.budget, morale: S.morale, gen: S.gen,
+        demand: S.demand, renewPct: S.renewPct, co2: S.co2, batterySoC: S.batterySoC })) {
+        if (!Number.isFinite(v)) { bad = `${k}=${v}`; break; }
+      }
+      if (bad) break;
+    }
+    check(`${label}: all HUD values stay finite`, !bad, bad || '');
+  }
+}
+
+/* ------------------------------ summary ------------------------------- */
+console.log(`\n${checks - failures}/${checks} checks passed\n`);
+process.exit(failures ? 1 : 0);

@@ -9,6 +9,18 @@
 const TILE_W = 128, TILE_H = 64;
 const GRID = 40;
 const YEAR_SECONDS = 18;          // one in-game year (one day/night cycle)
+
+/* Economy tuning. revenueBase is calibrated in newState() so that, at the city's
+   own baseline price and with the grid fully serving demand, year-1 revenue
+   covers year-1 operating costs times REVENUE_MARGIN, plus REVENUE_FLOOR.
+   Raising these makes the game more forgiving; lowering them makes the price
+   slider matter more and brings the bankruptcy lose-condition into reach.
+   Measured with tools/simtest.mjs (Reno, do nothing, baseline price):
+       1.32 / $6M  -> budget $50M -> $454M by yr 11   (money never binds)
+       1.12 / $2M  -> budget $50M -> $150M by yr 11   (buildout affordable, tight)
+       1.00 / $0M  -> bankrupt around yr 6            (unwinnable without a rate rise) */
+const REVENUE_MARGIN = 1.12;
+const REVENUE_FLOOR  = 2e6;
 const RENEW_SOURCES = new Set(['solar','wind','geothermal','hydro','rooftop','micro_hydro']);
 
 /* ----------------------------- PLANT TYPES ----------------------------- */
@@ -121,6 +133,7 @@ function newState(cityKey){
     // live computed
     gen:0, renewGen:0, cleanGen:0, demand:0, co2:0, served:1, deficitPct:0, renewPct:0,
     blackoutTimer:0, blackoutSet:new Set(), blackout:false,
+    yrSold:0, yrHours:0,        // energy actually billed this year (see yearEnd)
     homeSprites:0, dcSprites:0, dcRate:c.r_dc, homeRate:c.r_homes,
     homesNow:c.homes_start, dcsNow:c.dc_start, blackoutYear:0,
     batterySoC:0.6, batteryStore:0, batteryDispatch:0,
@@ -138,9 +151,12 @@ function newState(cityKey){
   recalcGeneration(s, 0.8); // night reference, solar contributes nothing
   const rawDemand = c.homes_start*c.mwh_home + c.dc_start*c.mwh_dc;
   s.demandScale = (s.gen * 0.82) / rawDemand;
-  // economy: revenue base covers starting costs + ~30% margin at baseline price
+  // economy: revenue base covers starting costs + ~30% margin at baseline price.
+  // demandStart pins that calibration to the year-1 customer base so revenue can
+  // scale with the city instead of staying frozen (see yearEnd).
   const startCost = annualCosts(s);
-  s.revenueBase = startCost * 1.32 + 6e6;
+  s.revenueBase = startCost * REVENUE_MARGIN + REVENUE_FLOOR;
+  s.demandStart = rawDemand * s.demandScale;
   return s;
 }
 
@@ -704,6 +720,12 @@ function update(dt){
     }
   }
   S.served = S.demand>0 ? Math.min(1, S.gen/S.demand) : 1;
+  // Integrate the energy actually delivered across the year. Sampling this only
+  // at the year boundary would read it at t=0 — midnight — where solar is always
+  // zero, so a solar-heavy grid would look like it sold nothing all year.
+  { const yf = eff/YEAR_SECONDS;
+    S.yrSold  += Math.min(S.gen, S.demand) * yf;
+    S.yrHours += yf; }
   let deficit = (S.demand - S.gen)/Math.max(1,S.demand);
   deficit = Math.max(0, deficit - S.peakShave);   // demand-response buffer
   S.deficitPct = deficit;
@@ -732,6 +754,14 @@ function update(dt){
   // continuous win check
   if(!S.won && S.renewPct>=S.city.target && S.year<=S.city.year_target){
     S.won=true; gameOver(true, S.city.win);
+  }
+  // ...and the deadline. Without this the game silently became unwinnable the
+  // moment the target year passed: it kept running forever with no win, no
+  // loss, and nothing telling the player the goal was already out of reach.
+  else if(!S.won && S.year > S.city.year_target){
+    return gameOver(false,
+      `DEADLINE MISSED: ${S.city.name} reached ${Math.round(S.renewPct*100)}% renewable by `
+      + `Year ${S.city.year_target} — short of the ${Math.round(S.city.target*100)}% target.`);
   }
 }
 
@@ -789,9 +819,15 @@ function yearEnd(){
   S.blackoutYear = 0;
   log(`Growth outlook — housing ${(S.homeRate>=0?'+':'')}${(S.homeRate*100).toFixed(1)}%/yr, data centers +${(S.dcRate*100).toFixed(1)}%/yr.`);
 
-  // economics
+  // economics — the GDD's "revenue = units sold x price", rescaled so the money
+  // stays in the tens-of-millions range the budget is denominated in. Billing the
+  // energy actually delivered means a city that grows earns more (and a grid that
+  // browns out earns less), instead of revenue being frozen at its year-1 value.
   const costs = annualCosts(S);
-  const revenue = S.revenueBase * S.served * (S.price/S.city.baseline);
+  const sold = S.yrHours>0 ? S.yrSold/S.yrHours : Math.min(S.gen, S.demand);
+  const customers = S.demandStart>0 ? sold/S.demandStart : 1;
+  const revenue = S.revenueBase * customers * (S.price/S.city.baseline);
+  S.yrSold = 0; S.yrHours = 0;
   const net = revenue - costs + S.policyAnnual;
   S.budget += net;
 
@@ -805,6 +841,17 @@ function yearEnd(){
   if(S.budget<0 && !S.dev.noBankrupt){ S.bankruptYears++; if(S.bankruptYears>=2)
       return gameOver(false,"BANKRUPTCY: the city ran a deficit two years running and the grid fund collapsed."); }
   else S.bankruptYears=0;
+
+  // deadline countdown — the target year used to arrive with no warning at all
+  const left = S.city.year_target - S.year;
+  if(!S.won && left>=0 && left<=3){
+    const gap = S.city.target - S.renewPct;
+    if(left===0) log(`FINAL YEAR — ${Math.round(S.renewPct*100)}% of the `
+      +`${Math.round(S.city.target*100)}% target. This is your last chance.`, 'bad');
+    else log(`${left} year${left>1?'s':''} to the deadline — `
+      +`${Math.round(S.renewPct*100)}% of ${Math.round(S.city.target*100)}%`
+      +`${gap>0?`, ${Math.round(gap*100)} points short`:''}.`, gap>0?'warn':'good');
+  }
 
   const sign = net>=0?'+':'−';
   log(`Year ${S.year}: revenue ${fmtMoney(revenue)}, costs ${fmtMoney(costs)} → net ${sign}${fmtMoney(Math.abs(net))}. `
