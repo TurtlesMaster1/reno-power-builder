@@ -223,22 +223,21 @@ numbers, not a forecasting tool.
 | What | Used for | Licence |
 |---|---|---|
 | [Three.js](https://threejs.org) r15x | 3D rendering | MIT |
-| "Isometric Tileset" pixel-art pack | ground/terrain block textures | ⚠️ *fill in — see below* |
-| "Isometric City – Starter Set" | not currently used (see note) | ⚠️ *fill in — see below* |
+| "Isometric Tileset" pixel-art pack | ground/terrain block textures | ⚠️ **needs filling in — see below** |
 
-> ### ⚠️ Action needed before submitting
+`assets/buildings/` and `assets/tiles/` are **output of this project's own pipeline**
+(`tools/postprocess.py` writes them), not third-party art.
+
+A 500-file "Isometric City – Starter Set" pack was previously committed here. It was left
+over from an earlier 2D-sprite version, was not referenced by any code, and has been
+removed — it is recoverable from the first commit if it is ever wanted again.
+
+> ### ⚠️ One thing to do before submitting
 >
-> Neither downloaded art pack shipped a licence file, and the CAC rules require you to
-> disclose third-party assets. Before you submit, find where you downloaded each pack
-> (itch.io / Kenney / OpenGameArt / a marketplace) and record the creator's name, a link,
-> and the licence terms in the table above.
->
-> Note also that **only ~18 of the 638 PNGs in `assets/` are actually used** — the terrain
-> block textures, and even those load from the inlined data URIs in `tiles_data.js`. The
-> 500-file "Isometric City – Starter Set" and the `assets/buildings/` and `assets/tiles/`
-> sprites are left over from the earlier 2D-sprite version and are no longer referenced by
-> any code. Deleting the unused packs would shrink the repo dramatically and remove the
-> need to license art you don't ship.
+> The terrain tileset pack did not ship a licence file, and the CAC rules require you to
+> disclose third-party assets. Find where you downloaded it (itch.io / Kenney /
+> OpenGameArt / a marketplace) and record the creator's name, a link and the licence terms
+> in the table above. Everything else in the project is either yours or MIT-licensed.
 
 ---
 
