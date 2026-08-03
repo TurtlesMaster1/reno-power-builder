@@ -813,10 +813,14 @@ const R3D = (() => {
      same way the air is visibly moving.
 
      One InstancedMesh of stretched quads. Each mote rides a scalar 0..1 along
-     a travel line twice the map's width, offset laterally across the wind, so
-     the field covers the board and wraps seamlessly with no per-particle
-     bookkeeping. Unlit, so no shadow or lighting cost. */
-  const WIND_MOTES = 240;
+     a travel line a little longer than the map, offset laterally across the
+     wind, so the field wraps seamlessly with no per-particle bookkeeping.
+     Unlit, so no shadow or lighting cost.
+
+     Both spans are kept close to the board on purpose: spread across twice the
+     map in each direction, three quarters of the motes sat outside the camera
+     and the wind looked like nothing was happening. */
+  const WIND_MOTES = 110;
   let windMesh = null, windDat = null, windMat = null;
 
   function addWind() {
@@ -833,12 +837,19 @@ const R3D = (() => {
     windDat = [];
     for (let i = 0; i < WIND_MOTES; i++) {
       windDat.push({
-        t: rnd(),                                  // 0..1 along the travel line
-        lat: (rnd() - 0.5) * GRIDN * 1.9,          // offset across the wind
-        y: 0.35 + rnd() * rnd() * 5.0,             // most low, a few high
-        len: 1.1 + rnd() * 2.6,                     // streak length
-        thin: 0.11 + rnd() * 0.17,                  // must exceed a pixel at map zoom
-        spd: 0.75 + rnd() * 0.7,                   // per-mote speed variance
+        // arrive in ~7 waves rather than uniformly: gusts, not a steady fall
+        t: (i % 7) / 7 + rnd() * 0.09,
+        lat: (rnd() - 0.5) * GRIDN * 1.06,         // offset across the wind
+        // Height is the whole difference between wind and rain. Scattering
+        // motes up to 5 units built a vertical field, which is precipitation.
+        // Air moving over ground shows itself near the ground, as dust and
+        // debris skimming the surface, so the band is kept shallow — high
+        // enough to read against the terrain, nowhere near tall enough to
+        // look like something falling out of the sky.
+        y: 0.40 + rnd() * rnd() * 1.9,
+        len: 5.0 + rnd() * 7.0,                    // long streaks, not dashes
+        thin: 0.30 + rnd() * 0.26,                 // see the note on rasterisation
+        spd: 0.85 + rnd() * 0.5,
         bob: rnd() * Math.PI * 2,
       });
     }
@@ -846,32 +857,50 @@ const R3D = (() => {
   }
 
   const _wq = new THREE.Quaternion(), _wv = new THREE.Vector3(),
-        _ws = new THREE.Vector3(), _wm = new THREE.Matrix4();
+        _ws = new THREE.Vector3(), _wm = new THREE.Matrix4(),
+        _qFlat = new THREE.Quaternion(), _qYaw = new THREE.Quaternion(),
+        _axX = new THREE.Vector3(1, 0, 0), _axY = new THREE.Vector3(0, 1, 0);
   function updateWind(S, day) {
     if (!windMesh) return;
     // windier cities push more air past you; calm ones barely stir
     const gust = 0.75 + 0.45 * ((S.city && S.city.windMult) || 1);
-    const L = GRIDN * 2.0;
-    // lie the quad flat-ish and yaw it along the wind so it reads as a streak
-    const yaw = Math.atan2(WIND_DIR.x, WIND_DIR.z);
-    _wq.setFromEuler(new THREE.Euler(-Math.PI / 2.35, yaw, 0, 'YXZ'));
+    const L = GRIDN * 1.34;
+    /* Lay each streak almost flat on the ground and align its long axis with
+       the wind. The quad's long axis is local +X; rotating -90 degrees about X
+       drops it into the world XZ plane with +X preserved, then a yaw about Y
+       swings it onto the wind vector. The small tilt back off flat is only so
+       the streak still catches the eye under a 30-degree camera.
+
+       Thickness has a hard floor. The scene renders into a buffer at
+       1/PIXEL_SCALE, which works out near 8px per world unit at default zoom,
+       so a streak thinner than about 0.25 units is under a pixel wide, gets
+       dropped by the rasteriser and the whole system silently disappears —
+       measured at 274 lit pixels across the entire canvas before this. */
+    _qFlat.setFromAxisAngle(_axX, -Math.PI / 2 + 0.95);
+    _qYaw.setFromAxisAngle(_axY, Math.atan2(-WIND_DIR.z, WIND_DIR.x));
+    _wq.copy(_qYaw).multiply(_qFlat);
     for (let i = 0; i < WIND_MOTES; i++) {
       const d = windDat[i];
-      const t = fract(d.t + animTime * 0.055 * d.spd * gust);
+      // noticeably faster than anything falls — horizontal speed is what reads
+      // as wind rather than weather
+      const t = fract(d.t + animTime * 0.115 * d.spd * gust);
       const along = t * L - L / 2;
       const x = WIND_DIR.x * along - WIND_DIR.z * d.lat;
       const z = WIND_DIR.z * along + WIND_DIR.x * d.lat;
-      const y = d.y + Math.sin(animTime * 1.7 * d.spd + d.bob) * 0.16;
-      // fade in and out at the ends of the run so nothing pops at the wrap
-      const fade = Math.min(1, Math.min(t * 7, (1 - t) * 7));
+      const y = d.y + Math.sin(animTime * 1.3 * d.spd + d.bob) * 0.07;
+      // fade in and out at the ends of the run so nothing pops at the wrap,
+      // and again past the board edge so streaks do not hang over open sky
+      const fade = Math.min(1, Math.min(t * 6, (1 - t) * 6));
+      const over = Math.max(Math.abs(x), Math.abs(z)) - GRIDN / 2;
+      const edge = over <= 0 ? 1 : Math.max(0, 1 - over / 3);
       _wv.set(x, y, z);
-      _ws.set(d.len * (0.5 + 0.5 * fade), d.thin, 1);
+      _ws.set(d.len * (0.35 + 0.65 * fade) * edge, d.thin * (0.4 + 0.6 * edge), 1);
       _wm.compose(_wv, _wq, _ws);
       windMesh.setMatrixAt(i, _wm);
     }
     windMesh.instanceMatrix.needsUpdate = true;
     // barely there in daylight, a touch brighter against the night sky
-    windMat.opacity = 0.16 + 0.20 * (1 - day);
+    windMat.opacity = 0.34 + 0.16 * (1 - day);
   }
 
   /* --------------------------- buildings ------------------------------ */
