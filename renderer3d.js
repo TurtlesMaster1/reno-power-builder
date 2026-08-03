@@ -42,8 +42,13 @@ const R3D = (() => {
      puff's full life, so a plume from a coal stack streams most of the way
      across a 40-tile map rather than petering out a couple of tiles downwind —
      which is the point: you can see whose neighbourhood is downwind of your
-     generation. */
-  const WIND = { x: 26, z: 14 };
+     generation. Magnitude is sized to one full crossing of the 40-tile map
+     (|WIND| ~ 41 tiles): longer than this and most of the trail sits off the
+     board where nobody can see it, which just thins out the part that matters.
+     The direction matters too — it blows from the industrial corner back across
+     the residential core, so the smoke from your generation drifts over the
+     neighbourhoods that live with it rather than straight off the nearest edge. */
+  const WIND = { x: -38, z: 15 };
   const WIND_DIR = (() => {                       // unit vector, for the motes
     const l = Math.hypot(WIND.x, WIND.z);
     return { x: WIND.x / l, z: WIND.z / l };
@@ -558,7 +563,15 @@ const R3D = (() => {
   /* --------------------------- init / scene --------------------------- */
   function init(cnv, tintDiv) {
     canvas = cnv; tintEl = tintDiv || null;
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+    /* WebGL clears the drawing buffer after compositing, so canvas.toDataURL()
+       and any OS/automation screenshot capture an empty canvas — the map comes
+       out black in every screenshot, which matters when you need stills for a
+       write-up or a demo video. ?capture keeps the buffer around so grabs work.
+       It is opt-in because retaining the buffer costs a little performance. */
+    const wantCapture = new URLSearchParams(location.search).has('capture');
+    renderer = new THREE.WebGLRenderer({
+      canvas, antialias: false, preserveDrawingBuffer: wantCapture,
+    });
     renderer.setPixelRatio(1);            // chunky pixels, not device pixels
     canvas.style.imageRendering = 'pixelated';
     renderer.outputEncoding = THREE.sRGBEncoding;
@@ -810,7 +823,7 @@ const R3D = (() => {
     const rnd = seedRand(1337);
     const g = new THREE.PlaneGeometry(1, 1);
     windMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff, transparent: true, opacity: 0.30,
+      color: 0xffffff, transparent: true, opacity: 0.30, fog: false,
       depthWrite: false, side: THREE.DoubleSide,
     });
     windMesh = new THREE.InstancedMesh(g, windMat, WIND_MOTES);
@@ -823,8 +836,8 @@ const R3D = (() => {
         t: rnd(),                                  // 0..1 along the travel line
         lat: (rnd() - 0.5) * GRIDN * 1.9,          // offset across the wind
         y: 0.35 + rnd() * rnd() * 5.0,             // most low, a few high
-        len: 0.5 + rnd() * 1.9,                    // streak length
-        thin: 0.035 + rnd() * 0.05,
+        len: 1.1 + rnd() * 2.6,                     // streak length
+        thin: 0.11 + rnd() * 0.17,                  // must exceed a pixel at map zoom
         spd: 0.75 + rnd() * 0.7,                   // per-mote speed variance
         bob: rnd() * Math.PI * 2,
       });
@@ -858,7 +871,7 @@ const R3D = (() => {
     }
     windMesh.instanceMatrix.needsUpdate = true;
     // barely there in daylight, a touch brighter against the night sky
-    windMat.opacity = 0.10 + 0.16 * (1 - day);
+    windMat.opacity = 0.16 + 0.20 * (1 - day);
   }
 
   /* --------------------------- buildings ------------------------------ */
@@ -879,7 +892,7 @@ const R3D = (() => {
     // of the way across the map, so it needs more links in the chain to avoid
     // looking like a dotted line — affordable because the puff sphere dropped
     // from ~560 to ~190 triangles.
-    const COPIES = 7, basePuffs = rec.puffs.slice();
+    const COPIES = 10, basePuffs = rec.puffs.slice();
     for (const p of basePuffs) for (let k = 1; k < COPIES; k++) {
       const m = p.mesh.clone();        // shares geometry + material (cheap)
       rec.group.add(m);
@@ -1024,6 +1037,7 @@ const R3D = (() => {
       if (b.scale < 1) { const s = Math.max(0.001, b.scale); rec.group.scale.set(s, s, s); }
       else if (rec.group.scale.x !== 1) rec.group.scale.set(1, 1, 1);
       if (rec.rotor) rec.rotor.rotation.z = -animTime * 2.1;
+      const gx = rec.group.position.x, gz = rec.group.position.z;
       for (const p of rec.puffs) {
         const ph = fract(animTime * 0.055 + p.phase);   // slower: a long life downwind
         /* Drift is close to LINEAR in age now (a slight ease at birth only).
@@ -1033,14 +1047,28 @@ const R3D = (() => {
            sqrt(ph) so the smoke flattens out and lies over the landscape
            instead of climbing out of frame. */
         const travel = ph * (0.22 + 0.78 * ph);          // ~linear, soft start
+        /* Turbulence. Without it every copy rides the same straight line at an
+           even spacing and the plume reads as beads on a string. Each puff is
+           pushed sideways (perpendicular to the wind) and vertically by a
+           sinusoid keyed to its own phase, with the amplitude growing downwind
+           the way a real plume widens and wanders as it disperses. */
+        const wob  = Math.sin(ph * 8.5 + p.phase * 24.7) * 1.15 * ph;
+        const lift = Math.sin(ph * 6.1 + p.phase * 11.3) * 0.42 * ph;
         p.mesh.position.set(
-          p.baseX + WIND.x * travel,
-          p.baseY + 3.2 * Math.sqrt(ph),
-          p.baseZ + WIND.z * travel);
+          p.baseX + WIND.x * travel - WIND_DIR.z * wob,
+          p.baseY + 3.2 * Math.sqrt(ph) + lift,
+          p.baseZ + WIND.z * travel + WIND_DIR.x * wob);
         // born small at the stack, billow outward, and thin out only at the very
         // end of the run so the trail stays readable right across the map
-        const env = Math.min(1, Math.min(ph * 8, (1 - ph) * 3.5));
-        const sc = env * (0.5 + 3.4 * ph);               // keeps spreading downwind
+        const env = Math.min(1, Math.min(ph * 10, (1 - ph) * 7));
+        /* Fade out past the edge of the board. The trail is sized to cross the
+           whole map, so a plume from a plant near the downwind side would
+           otherwise leave a line of white blobs hanging over empty sky. Puffs
+           share cached materials, so opacity is not per-mesh — shrink instead. */
+        const wx = gx + p.mesh.position.x, wz = gz + p.mesh.position.z;
+        const over = Math.max(Math.abs(wx), Math.abs(wz)) - GRIDN / 2;
+        const edge = over <= 0 ? 1 : Math.max(0, 1 - over / 9);
+        const sc = env * edge * (0.5 + 2.1 * ph) * (0.75 + 0.5 * fract(p.phase * 7.3));
         p.mesh.scale.set(p.baseS.x * sc, p.baseS.y * sc, p.baseS.z * sc);
       }
       // window glow
