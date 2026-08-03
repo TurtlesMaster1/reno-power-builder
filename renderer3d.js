@@ -1,0 +1,973 @@
+/* =========================================================================
+   RENO POWER BUILDER — 3D renderer (Three.js, orthographic isometric)
+
+   Real 3D scene replacing the old 2D-canvas sprite compositor. Buildings are
+   procedural low-poly models ported 1:1 from tools/blender_assets.py
+   (Blender coords: X/Y ground plane, Z up — mapped here to three.js Y-up via
+   (x,y,z)_blender -> (x, z, -y)_three). Terrain is instanced voxel tiles.
+   Camera: orthographic, yaw 45°, elevation 30° (the classic 2:1 dimetric
+   look the old sprites were rendered at). Depth buffer + real shadows mean
+   buildings sit on their tiles by construction.
+   ========================================================================= */
+'use strict';
+
+const R3D = (() => {
+
+  /* --------------------------- module state --------------------------- */
+  let renderer = null, scene = null, camera = null, canvas = null, tintEl = null;
+  let sun, sunTarget, moon, hemi;
+  let GRIDN = 40;
+  let boundState = null;            // game state the world was built for
+  let terrainMeshes = [];           // instanced tile meshes (one per surface variant)
+  let tileInfo = [];                // per tile: {mesh, idx, baseColor(THREE.Color), nb}
+  let propMats = [];                // billboard prop materials (day/night tinted)
+  let propByTile = new Map();       // tileKey -> [{mesh, idx, matrix}] for hide/restore
+  let hoverMesh = null;
+  let worldGroup = null;            // everything map-related (cleared on rebuild)
+  let recs = [];                    // building records {b, group, winMats, puffs, rotor, nb}
+  let recByBuilding = new Map();
+  let animTime = 0;                 // accumulated *game* time for animations
+  let lastBlackoutKey = '';
+
+  const CAM = { tx: 0, tz: 0, zoom: 26 };
+  const CAM_DIST = 90;
+  // yaw 45°, elevation 30° -> 2:1 dimetric
+  const CAM_DIR = new THREE.Vector3(1, Math.SQRT2 * Math.tan(Math.PI / 6), 1).normalize();
+
+  // pixel-art look: render at 1/PIXEL_SCALE resolution, upscale nearest-neighbor
+  let PIXEL_SCALE = 2;
+
+  // prevailing wind — smoke & steam drift this far (in tiles) downwind as they
+  // rise, so plumes blow low across the landscape instead of straight up
+  const WIND = { x: 2.8, z: 1.5 };
+
+  let battAccMat = null;            // battery teal strips — emissive driven by charge
+
+  /* ---- terrain: hand-pixeled 32x32 voxel blocks from the downloaded
+          "isometric tileset". Sprite layout: top diamond y8..24, 8px sides
+          below. We map that art onto real 3D boxes: diamond -> top face,
+          sprite halves -> the two camera-visible sides. Textures are loaded
+          from the inlined data URIs in tiles_data.js (window.TILE_TEX) so
+          they work even when the page is opened directly from disk. ----*/
+  const TEX_BASE = 'assets/isometric tileset/isometric tileset/separated images/';
+  const BLOCK_H = 0.408;     // world height matching the 8px sprite sides
+  const WATER_DROP = 0.204;  // water surface sits 4px below ground level
+  const TILE_BLOCKS = {
+    grass:          { tint:'#ffffff', variants:[['grass_block_clean.png',1]] },
+    suburban:       { tint:'#ffffff', variants:[['grass_block_flat_02.png',.5],['grass_block_flat_03.png',.3],['grass_block_short.png',.2]] },
+    forest:         { tint:'#ffffff', variants:[['grass_block_lush_01.png',.4],['grass_block_dense_01.png',.3],['grass_block_tuft_01.png',.3]] },
+    desert:         { tint:'#ffffff', variants:[['dirt_block_01.png',.35],['dirt_block_02.png',.25],['dirt_block_03.png',.2],['dirt_cracked_01.png',.1],['dirt_cracked_02.png',.1]] },
+    mountain:       { tint:'#ffffff', variants:[['stone_slab.png',.55],['cobblestone_block.png',.45]] },
+    industrial:     { tint:'#b5b0a5', variants:[['cobblestone_block.png',.55],['stone_slab.png',.45]] },
+    'urban-medium': { tint:'#ffffff', variants:[['cobblestone_block.png',1]] },
+    'urban-dense':  { tint:'#a9a9b4', variants:[['cobblestone_block.png',1]] },
+    water:          { tint:'#ffffff', water:true, variants:[['water_flat_deep.png',.4],['water_flat_specks.png',.2],['water_flat_waves_01.png',.2],['water_flat_dark_01.png',.2]] },
+  };
+  const _texCache = new Map();
+  function groundTex(file) {
+    if (_texCache.has(file)) return _texCache.get(file);
+    // prefer the inlined data URI (file://-safe); fall back to the disk path
+    const src = (window.TILE_TEX && window.TILE_TEX[file]) || (TEX_BASE + file);
+    const t = new THREE.TextureLoader().load(src);
+    t.encoding = THREE.sRGBEncoding;
+    t.magFilter = THREE.NearestFilter;          // crisp pixel-art texels
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true;
+    _texCache.set(file, t);
+    return t;
+  }
+  // Land block: box whose UVs cut the 32x32 block sprite apart —
+  // top face <- diamond (y8..24), +z face <- left sprite half, +x <- right.
+  // (+z is screen-left and +x screen-right under the 45° camera.)
+  function makeLandGeo() {
+    const g = new THREE.BoxGeometry(1, BLOCK_H, 1);
+    const pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv;
+    const H = BLOCK_H;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      if (nor.getY(i) > 0.9 || nor.getY(i) < -0.9) {            // top (and hidden bottom)
+        uv.setXY(i, 0.5 + (x - z) / 2, 0.5 - (x + z) / 4);
+      } else if (Math.abs(nor.getZ(i)) > 0.9) {                 // ±z -> left sprite half
+        uv.setXY(i, (x + 0.5) / 2, -0.25 * x + 0.25 * (y / H) + 0.25);
+      } else {                                                  // ±x -> right sprite half
+        uv.setXY(i, 0.5 + (0.5 - z) / 2, -0.25 * z + 0.25 * (y / H) + 0.25);
+      }
+    }
+    uv.needsUpdate = true;
+    return g;
+  }
+  // Water block: shorter box; top face <- the flat recessed diamond (y16..32).
+  function makeWaterGeo() {
+    const g = new THREE.BoxGeometry(1, BLOCK_H - WATER_DROP, 1);
+    const pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      if (nor.getY(i) > 0.9) {
+        const x = pos.getX(i), z = pos.getZ(i);
+        uv.setXY(i, 0.5 + (x - z) / 2, 0.25 - (x + z) / 4);
+      }
+    }
+    uv.needsUpdate = true;
+    return g;
+  }
+
+  const srgb = hex => new THREE.Color(hex).convertSRGBToLinear();
+
+  /* --------------------------- materials ------------------------------ */
+  const _mats = new Map();
+  function mat(hex, o = {}) {
+    const key = o.unique ? null :
+      hex + '|' + (o.rough ?? 0.62) + '|' + (o.metal ?? 0) + '|' + (o.emit || '') +
+      '|' + (o.emitStr ?? 1) + '|' + (o.side || '') + '|' + (o.opacity ?? 1);
+    if (key && _mats.has(key)) return _mats.get(key);
+    const m = new THREE.MeshStandardMaterial({
+      color: srgb(hex),
+      roughness: o.rough ?? 0.62,
+      metalness: o.metal ?? 0,
+      side: o.side === 'double' ? THREE.DoubleSide : THREE.FrontSide,
+    });
+    if (o.emit) { m.emissive = srgb(o.emit); m.emissiveIntensity = (o.emitStr ?? 1) * 0.6; }
+    if ((o.opacity ?? 1) < 1) { m.transparent = true; m.opacity = o.opacity; }
+    if (key) _mats.set(key, m);
+    return m;
+  }
+  const _dblCache = new Map();
+  function doubleOf(m) {                       // open shapes need both faces lit
+    if (m.side === THREE.DoubleSide) return m;
+    if (!_dblCache.has(m.uuid)) { const d = m.clone(); d.side = THREE.DoubleSide; _dblCache.set(m.uuid, d); }
+    return _dblCache.get(m.uuid);
+  }
+
+  /* ------------------- blender-space build helpers --------------------
+     All builder code below is a direct port of tools/blender_assets.py and
+     keeps Blender coordinates: loc=(x,y,z) with z up, dim=(dx,dy,dz).      */
+  let G = null;          // current building group
+  let CURREC = null;     // current building record (for puffs/windows)
+
+  const AX = new THREE.Vector3(1, 0, 0), AY = new THREE.Vector3(0, 1, 0), AZ = new THREE.Vector3(0, 0, 1);
+  function blenderQuat(rot) {
+    // Blender XYZ-euler (extrinsic, X applied first) mapped to three space:
+    // blender X-rot -> three X-rot, blender Y-rot -> three -Z, blender Z-rot -> three Y
+    const d = Math.PI / 180;
+    const qx = new THREE.Quaternion().setFromAxisAngle(AX, (rot[0] || 0) * d);
+    const qz = new THREE.Quaternion().setFromAxisAngle(AZ, -(rot[1] || 0) * d);
+    const qy = new THREE.Quaternion().setFromAxisAngle(AY, (rot[2] || 0) * d);
+    return qy.multiply(qz).multiply(qx);
+  }
+  function place(geo, m, loc, rot) {
+    const mesh = new THREE.Mesh(geo, m);
+    mesh.position.set(loc[0], loc[2], -loc[1]);
+    if (rot) mesh.quaternion.copy(blenderQuat(rot));
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    G.add(mesh);
+    return mesh;
+  }
+  function box(loc, dim, m, rot) {
+    return place(new THREE.BoxGeometry(dim[0], dim[2], dim[1]), m, loc, rot);
+  }
+  function cyl(loc, r, depth, m, rot, smooth) {
+    return place(new THREE.CylinderGeometry(r, r, depth, smooth ? 24 : 16), m, loc, rot);
+  }
+  function sphere(loc, r, m) {
+    return place(new THREE.IcosahedronGeometry(r, 1), m, loc);
+  }
+  function uvsphere(loc, r, m, scale) {
+    const mesh = place(new THREE.SphereGeometry(r, 20, 14), m, loc);
+    if (scale) mesh.scale.set(scale[0], scale[2], scale[1]);
+    return mesh;
+  }
+  function lathe(loc, profile, m) {
+    const pts = profile.map(p => new THREE.Vector2(p[0], p[1]));
+    return place(new THREE.LatheGeometry(pts, 36), doubleOf(m), loc);
+  }
+  function prism(loc, dim, m, rot) {
+    // triangular roof prism, ridge along blender Y
+    const w = dim[0] / 2, d = dim[1] / 2, h = dim[2];
+    const vb = [[-w, -d, 0], [w, -d, 0], [w, d, 0], [-w, d, 0], [0, -d, h], [0, d, h]];
+    const v = vb.map(p => [p[0], p[2], -p[1]]);
+    const faces = [[0, 2, 1], [0, 3, 2], [0, 1, 4], [3, 2, 5], [0, 3, 5], [0, 5, 4], [1, 2, 5], [1, 5, 4]];
+    const pos = [];
+    for (const f of faces) for (const i of f) pos.push(...v[i]);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.computeVertexNormals();
+    return place(g, doubleOf(m), loc, rot);
+  }
+  function tagPuff(mesh, i) {
+    mesh.castShadow = false;          // smoke/steam shouldn't cast hard shadows
+    if (CURREC) CURREC.puffs.push({ mesh,
+      baseX: mesh.position.x, baseY: mesh.position.y, baseZ: mesh.position.z,
+      phase: i * 0.27, baseS: mesh.scale.clone() });
+    return mesh;
+  }
+
+  /* --------------------------- palette (from blender_assets.py) ------- */
+  const WHITE = '#eef1f4', STEEL = '#9aa3b0', DKSTEEL = '#6b7480', CONCRETE = '#cdd0d4',
+    DKCONC = '#9a9ea4', STACKRED = '#b25b46', STACKWT = '#e7e9ec', GASBODY = '#aeb6c2',
+    STEAM = '#f2f4f6', WATERB = '#3f8fc0', DAMCONC = '#bfc3c7';
+
+  /* --------------------------- building models ------------------------ */
+  function b_solar() {
+    const base = mat('#b9b3a4'), pv = mat('#22305c', { rough: 0.25 }),
+      fr = mat('#cfd6e0', { rough: 0.5, metal: 0.4 });
+    box([0, 0, 0.04], [1.85, 1.85, 0.08], base);
+    for (const ry of [-0.62, -0.21, 0.20, 0.61]) for (const rx of [-0.45, 0.45]) {
+      box([rx, ry, 0.20], [0.78, 0.30, 0.025], pv, [28, 0, 0]);
+      box([rx, ry, 0.205], [0.80, 0.32, 0.012], fr, [28, 0, 0]);
+      box([rx, ry + 0.05, 0.10], [0.74, 0.03, 0.16], fr);
+    }
+  }
+  function b_rooftop() {
+    const wall = mat('#e9dfc4'), roof = mat('#737d8b'),
+      pv = mat('#2d5fc0', { rough: 0.25, emit: '#2d5fc0', emitStr: 0.18 }),
+      frm = mat('#eef1f5', { rough: 0.45, metal: 0.3 }),
+      door = mat('#7a5a3a'), win = mat('#a8c8e6', { rough: 0.2 });
+    box([0, 0, 0.26], [0.62, 0.5, 0.52], wall);
+    prism([0, 0, 0.52], [0.7, 0.56, 0.26], roof);
+    box([0, -0.26, 0.18], [0.14, 0.02, 0.24], door);
+    box([0.31, 0.08, 0.34], [0.02, 0.14, 0.14], win);
+    const th = Math.atan2(0.26, 0.35), sn = Math.sin(th), cs = Math.cos(th), deg = th * 180 / Math.PI;
+    const sp = (t, y, lift) => [t * 0.35 + lift * sn, y, 0.78 - t * 0.26 + lift * cs];
+    box(sp(0.50, 0, 0.012), [0.40, 0.48, 0.02], frm, [0, deg, 0]);
+    for (const t of [0.30, 0.72]) for (const y of [-0.115, 0.115])
+      box(sp(t, y, 0.032), [0.155, 0.195, 0.025], pv, [0, deg, 0]);
+  }
+  function b_wind(rec) {
+    const tower = mat(WHITE, { rough: 0.4, metal: 0.1 }), nac = mat('#e7ebf0', { rough: 0.4 }),
+      blade = mat('#fbfcfe', { rough: 0.35, emit: '#ffffff', emitStr: 0.3 }), pad = mat(CONCRETE);
+    cyl([0, 0, 0.02], 0.18, 0.04, pad);
+    cyl([0, 0, 0.9], 0.075, 1.8, tower, null, true);
+    cyl([0, 0, 1.78], 0.10, 0.05, tower, null, true);
+    // nacelle + rotor swung -135° about Z so the disc faces the camera
+    const yaw = new THREE.Group();
+    yaw.position.set(0, 1.82, 0);
+    yaw.quaternion.copy(blenderQuat([0, 0, -135]));
+    G.add(yaw);
+    const oldG = G; G = yaw;
+    box([0, -0.12, 0], [0.18, 0.36, 0.18], nac);
+    const rotor = new THREE.Group();
+    rotor.position.set(0, 0, 0.30);           // bv(0,-0.30,0)
+    yaw.add(rotor);
+    G = rotor;
+    sphere([0, 0, 0], 0.09, nac);
+    for (const ang of [0, 120, 240]) {
+      const a = ang * Math.PI / 180;
+      box([0.44 * Math.sin(a), 0, 0.44 * Math.cos(a)], [0.13, 0.03, 0.86], blade, [0, ang, 0]);
+    }
+    G = oldG;
+    rec.rotor = rotor;
+  }
+  function b_geothermal() {
+    const pad = mat(CONCRETE, { rough: 0.8 }), body = mat('#7f9a6b', { rough: 0.6 }),
+      roof = mat('#56684a'), pipe = mat('#c6ccd3', { rough: 0.35, metal: 0.5 }),
+      stack = mat('#8d959e', { rough: 0.45, metal: 0.3 }),
+      steam = mat(STEAM, { rough: 0.9, emit: '#ffffff', emitStr: 0.2 }), dk = mat(DKSTEEL);
+    box([0, 0, 0.03], [1.35, 1.05, 0.06], pad);
+    box([0.20, 0.10, 0.25], [0.72, 0.62, 0.42], body);
+    prism([0.20, 0.10, 0.46], [0.80, 0.70, 0.18], roof);
+    box([0.20, -0.22, 0.16], [0.16, 0.02, 0.24], dk);
+    box([0.50, 0.10, 0.30], [0.04, 0.18, 0.14], dk);
+    cyl([-0.44, -0.28, 0.11], 0.065, 0.22, dk, null, true);
+    cyl([-0.44, -0.28, 0.235], 0.095, 0.045, pipe, null, true);
+    cyl([-0.13, -0.28, 0.10], 0.045, 0.62, pipe, [0, 90, 0], true);
+    cyl([0.10, -0.28, 0.10], 0.045, 0.30, pipe, [90, 0, 0], true);
+    cyl([-0.44, -0.10, 0.10], 0.045, 0.34, pipe, [90, 0, 0], true);
+    cyl([-0.40, 0.26, 0.42], 0.095, 0.84, stack, null, true);
+    cyl([-0.40, 0.26, 0.85], 0.103, 0.05, dk, null, true);
+    tagPuff(uvsphere([-0.40, 0.26, 1.00], 0.165, steam, [1, 1, 0.88]), 0);
+    tagPuff(uvsphere([-0.32, 0.31, 1.16], 0.135, steam), 1);
+    tagPuff(uvsphere([-0.47, 0.22, 1.14], 0.115, steam), 2);
+    tagPuff(uvsphere([-0.38, 0.28, 1.30], 0.105, steam), 3);
+  }
+  function b_battery() {
+    const pad = mat(CONCRETE, { rough: 0.8 }), cab = mat('#dde2e8', { rough: 0.45, metal: 0.15 }),
+      door = mat('#aab2bd', { rough: 0.5, metal: 0.2 }),
+      acc = mat('#2fc4b2', { emit: '#2fc4b2', emitStr: 1.6 }), dk = mat(DKSTEEL),
+      trf = mat('#7d8794', { rough: 0.5, metal: 0.3 });
+    battAccMat = acc;             // cached/shared across batteries; driven by SoC each frame
+    box([0, 0, 0.035], [1.45, 1.05, 0.07], pad);
+    for (const cy of [-0.26, 0.26]) {
+      box([-0.10, cy, 0.29], [1.0, 0.40, 0.44], cab);
+      box([-0.10, cy, 0.525], [1.02, 0.42, 0.03], dk);
+      box([0.405, cy, 0.44], [0.015, 0.34, 0.075], acc);
+    }
+    for (const px of [-0.435, -0.205, 0.025, 0.255])
+      box([px, -0.465, 0.25], [0.185, 0.015, 0.36], door);
+    box([-0.10, -0.472, 0.46], [0.94, 0.018, 0.075], acc);
+    box([0.585, 0.0, 0.155], [0.24, 0.30, 0.25], trf);
+    box([0.585, 0.0, 0.29], [0.26, 0.32, 0.025], dk);
+    for (const by of [-0.08, 0.0, 0.08]) cyl([0.585, by, 0.345], 0.018, 0.09, dk, null, true);
+  }
+  function b_hydro() {
+    const dam = mat(DAMCONC),
+      water = mat(WATERB, { rough: 0.12, emit: WATERB, emitStr: 0.15 }),
+      house = mat('#b7bcc2'), roof = mat('#5e6b78');
+    box([0, 0.12, 0.26], [0.92, 0.2, 0.52], dam);
+    box([0, -0.05, 0.12], [0.92, 0.18, 0.26], water);
+    box([-0.02, -0.18, 0.04], [0.96, 0.12, 0.08], water);
+    box([0.3, 0.12, 0.5], [0.28, 0.24, 0.28], house);
+    prism([0.3, 0.12, 0.64], [0.32, 0.28, 0.1], roof);
+  }
+  function b_nuclear() {
+    const conc = mat('#dcdad2', { rough: 0.6 }), band = mat(STACKRED),
+      dome = mat('#c2cbd6', { rough: 0.35, metal: 0.25 }), hall = mat('#cfc8b2', { rough: 0.6 }),
+      roof = mat('#8b929c'), steam = mat('#f5f7fa', { rough: 0.9, emit: '#ffffff', emitStr: 0.25 }),
+      acc = mat('#d9a13b');
+    const profile = [[0.52, 0.0], [0.49, 0.16], [0.44, 0.38], [0.385, 0.60], [0.34, 0.82],
+      [0.315, 0.98], [0.31, 1.06], [0.325, 1.18], [0.35, 1.28], [0.36, 1.32]];
+    let i = 0;
+    for (const [tx, ty] of [[-0.55, 0.35], [0.35, -0.55]]) {
+      lathe([tx, ty, 0], profile, conc);
+      cyl([tx, ty, 1.305], 0.366, 0.05, band, null, true);
+      cyl([tx, ty, 1.335], 0.352, 0.025, conc, null, true);
+      tagPuff(uvsphere([tx, ty, 1.46], 0.26, steam, [1, 1, 0.85]), i++);
+      tagPuff(uvsphere([tx + 0.10, ty + 0.08, 1.64], 0.21, steam, [1, 1, 0.9]), i++);
+      tagPuff(uvsphere([tx - 0.10, ty - 0.02, 1.60], 0.17, steam), i++);
+      tagPuff(uvsphere([tx + 0.02, ty + 0.02, 1.78], 0.15, steam), i++);
+    }
+    cyl([0.55, 0.55, 0.30], 0.30, 0.60, dome, null, true);
+    uvsphere([0.55, 0.55, 0.60], 0.30, dome);
+    box([-0.5, -0.5, 0.24], [0.85, 0.5, 0.48], hall);
+    box([-0.5, -0.5, 0.50], [0.89, 0.54, 0.05], roof);
+    box([-0.28, -0.76, 0.14], [0.16, 0.02, 0.20], acc);
+  }
+  function b_gas() {
+    const pad = mat(CONCRETE, { rough: 0.8 }), body = mat('#b8c0cc', { rough: 0.5, metal: 0.2 }),
+      roofm = mat('#76808e'), tank = mat('#e3e6ea', { rough: 0.4, metal: 0.3 }),
+      band = mat(STACKRED), pipe = mat('#8e97a3', { rough: 0.4, metal: 0.4 }),
+      stkm = mat('#cfd4da', { rough: 0.4, metal: 0.3 }), acc = mat('#3f6fae'), dk = mat(DKSTEEL);
+    box([0, 0, 0.03], [1.95, 1.9, 0.06], pad);
+    box([-0.42, -0.12, 0.35], [1.0, 1.12, 0.62], body);
+    prism([-0.42, -0.12, 0.66], [1.06, 1.18, 0.22], roofm);
+    box([-0.42, -0.685, 0.52], [0.94, 0.02, 0.10], acc);
+    box([-0.20, -0.685, 0.17], [0.18, 0.02, 0.26], dk);
+    box([-0.93, -0.12, 0.42], [0.02, 0.40, 0.22], dk);
+    for (let a = 0; a < 4; a++) {
+      const ang = Math.PI / 4 + a * Math.PI / 2;
+      cyl([0.55 + 0.21 * Math.cos(ang), -0.45 + 0.21 * Math.sin(ang), 0.16], 0.032, 0.32, dk, null, true);
+    }
+    uvsphere([0.55, -0.45, 0.44], 0.33, tank);
+    cyl([0.55, -0.45, 0.44], 0.333, 0.06, band, null, true);
+    for (const [tx, ty] of [[0.42, 0.58], [0.80, 0.42]]) {
+      cyl([tx, ty, 0.43], 0.185, 0.82, tank, null, true);
+      cyl([tx, ty, 0.86], 0.19, 0.04, dk, null, true);
+    }
+    cyl([0.12, 0.30, 0.16], 0.04, 0.78, pipe, [0, 90, 0], true);
+    cyl([0.42, 0.30, 0.16], 0.04, 0.42, pipe, [90, 0, 0], true);
+    cyl([-0.10, 0.30, 0.28], 0.04, 0.26, pipe, null, true);
+    cyl([0.06, 0.42, 0.85], 0.10, 1.66, stkm, null, true);
+    cyl([0.06, 0.42, 1.56], 0.108, 0.14, band, null, true);
+    // pale exhaust — gas burns cleaner than coal, so lighter and thinner
+    const exh = mat('#cdd2d8', { rough: 0.95 });
+    tagPuff(uvsphere([0.06, 0.42, 1.76], 0.13, exh, [1, 1, 0.9]), 0);
+    tagPuff(uvsphere([0.11, 0.46, 1.90], 0.105, exh), 1);
+    tagPuff(uvsphere([0.01, 0.40, 1.94], 0.085, exh), 2);
+    tagPuff(uvsphere([0.07, 0.44, 2.05], 0.075, exh), 3);
+  }
+  function b_peaker() {
+    const pad = mat(CONCRETE), body = mat(GASBODY, { rough: 0.45, metal: 0.3 }),
+      turb = mat('#c7ced8', { rough: 0.35, metal: 0.45 }), duct = mat('#a8b0bc', { rough: 0.4, metal: 0.3 }),
+      stk = mat(STACKWT, { rough: 0.4, metal: 0.3 }), band = mat(STACKRED), dk = mat(DKSTEEL);
+    box([0, 0, 0.035], [1.10, 0.80, 0.07], pad);
+    box([-0.33, 0.04, 0.34], [0.34, 0.44, 0.56], body);
+    box([-0.33, 0.04, 0.64], [0.38, 0.48, 0.05], dk);
+    box([0.07, 0.04, 0.12], [0.58, 0.34, 0.16], dk);
+    cyl([0.07, 0.04, 0.33], 0.165, 0.58, turb, [0, 90, 0], true);
+    box([0.42, 0.04, 0.30], [0.20, 0.28, 0.34], duct);
+    cyl([0.42, 0.04, 0.85], 0.105, 0.85, stk, null, true);
+    cyl([0.42, 0.04, 1.18], 0.112, 0.12, band, null, true);
+    box([-0.05, -0.30, 0.13], [0.22, 0.10, 0.18], dk);
+    // small gas-exhaust wisp (peakers run hot but intermittent)
+    const exh = mat('#cdd2d8', { rough: 0.95 });
+    tagPuff(uvsphere([0.42, 0.04, 1.33], 0.095, exh, [1, 1, 0.9]), 0);
+    tagPuff(uvsphere([0.46, 0.08, 1.45], 0.075, exh), 1);
+    tagPuff(uvsphere([0.39, 0.02, 1.53], 0.06, exh), 2);
+  }
+  function b_coal() {
+    const pad = mat(DKCONC, { rough: 0.85 }), dk = mat('#4a4c54', { rough: 0.6 }),
+      dk2 = mat('#5d6069', { rough: 0.6 }), roof = mat('#33353c'),
+      stk = mat('#70737d', { rough: 0.5, metal: 0.1 }), band = mat('#c1543d'),
+      coalm = mat('#26262b', { rough: 0.9 }), conv = mat('#7a7d86', { rough: 0.45, metal: 0.3 }),
+      acc = mat('#d98e3a', { emit: '#d98e3a', emitStr: 0.35 }), smoke = mat('#9b9da3', { rough: 0.95 });
+    box([0, 0, 0.03], [1.95, 1.9, 0.06], pad);
+    box([-0.45, 0.35, 0.56], [0.85, 0.95, 1.0], dk);
+    box([-0.45, 0.35, 1.09], [0.89, 0.99, 0.06], roof);
+    box([-0.30, -0.48, 0.31], [1.15, 0.58, 0.56], dk2);
+    box([-0.30, -0.48, 0.62], [1.19, 0.62, 0.05], roof);
+    for (const wx of [-0.64, -0.42, -0.20, 0.02])
+      box([wx, -0.775, 0.37], [0.13, 0.015, 0.18], acc);
+    cyl([0.55, 0.32, 1.00], 0.135, 2.0, stk, null, true);
+    cyl([0.55, 0.32, 1.86], 0.143, 0.12, band, null, true);
+    cyl([0.55, 0.32, 1.56], 0.143, 0.10, band, null, true);
+    cyl([0.26, 0.58, 0.80], 0.10, 1.6, stk, null, true);
+    cyl([0.26, 0.58, 1.49], 0.108, 0.10, band, null, true);
+    tagPuff(uvsphere([0.55, 0.32, 2.16], 0.19, smoke, [1, 1, 0.9]), 0);
+    tagPuff(uvsphere([0.62, 0.38, 2.34], 0.155, smoke), 1);
+    tagPuff(uvsphere([0.49, 0.29, 2.40], 0.13, smoke), 2);
+    tagPuff(uvsphere([0.57, 0.35, 2.53], 0.11, smoke), 3);
+    lathe([0.55, -0.50, 0.06], [[0.42, 0.0], [0.31, 0.13], [0.17, 0.25], [0.03, 0.33]], coalm);
+    box([0.225, -0.145, 0.70], [0.16, 1.10, 0.05], conv, [44, 0, 45]);
+    box([-0.10, 0.18, 1.16], [0.30, 0.30, 0.22], dk2);
+    box([-0.10, 0.18, 1.30], [0.34, 0.34, 0.04], roof);
+    box([0.36, -0.28, 0.27], [0.05, 0.05, 0.54], conv);
+    box([0.12, -0.04, 0.45], [0.05, 0.05, 0.90], conv);
+  }
+  function b_oil() {
+    const pad = mat(CONCRETE, { rough: 0.8 }), tank = mat('#b5854c', { rough: 0.55 }),
+      rim = mat('#85603a', { rough: 0.55 }), capm = mat('#94703f', { rough: 0.6 }),
+      shed = mat('#6d7682', { rough: 0.55 }), roof = mat('#4d5560'),
+      stkm = mat(DKSTEEL, { rough: 0.45, metal: 0.3 }), pipe = mat('#9aa3b0', { rough: 0.4, metal: 0.4 }),
+      smoke = mat('#8e9096', { rough: 0.95 }), door = mat('#3a4148');
+    box([0, 0, 0.03], [1.45, 1.1, 0.06], pad);
+    for (const [tx, ty, r, h] of [[0.32, 0.22, 0.265, 0.62], [0.44, -0.28, 0.21, 0.46]]) {
+      cyl([tx, ty, h / 2 + 0.06], r, h, tank, null, true);
+      cyl([tx, ty, h + 0.05], r * 1.04, 0.05, rim, null, true);
+      lathe([tx, ty, h + 0.075], [[r, 0.0], [r * 0.55, 0.05], [0.02, 0.085]], capm);
+    }
+    box([-0.38, -0.02, 0.27], [0.55, 0.62, 0.42], shed);
+    prism([-0.38, -0.02, 0.48], [0.61, 0.68, 0.16], roof);
+    box([-0.38, -0.34, 0.17], [0.18, 0.02, 0.26], door);
+    cyl([-0.56, 0.20, 0.62], 0.05, 0.58, stkm, null, true);
+    tagPuff(uvsphere([-0.56, 0.20, 0.97], 0.075, smoke), 0);
+    tagPuff(uvsphere([-0.51, 0.23, 1.07], 0.058, smoke), 1);
+  }
+  function b_datacenter(rec) {
+    const pad = mat(CONCRETE, { rough: 0.8 }), body = mat('#eceef2', { rough: 0.55 }),
+      base = mat('#3c4654', { rough: 0.6 }), roof = mat('#c9ced6', { rough: 0.6 }),
+      louv = mat('#9aa3b0', { rough: 0.45, metal: 0.3 }),
+      glass = mat('#5b9bd4', { rough: 0.15, emit: '#5b9bd4', emitStr: 0.35, unique: true }),
+      acc = mat('#2e6fd0', { emit: '#2e6fd0', emitStr: 0.25, unique: true }),
+      unit = mat('#aeb6c2', { rough: 0.5, metal: 0.3 }), fan = mat('#4a525e', { rough: 0.4, metal: 0.3 });
+    box([0, 0, 0.03], [1.95, 1.9, 0.06], pad);
+    box([0.05, 0.10, 0.44], [1.70, 1.50, 0.72], body);
+    box([0.05, 0.10, 0.135], [1.72, 1.52, 0.19], base);
+    box([0.05, 0.10, 0.82], [1.76, 1.56, 0.06], roof);
+    for (const fx of [-0.55, -0.33, -0.11, 0.11, 0.33, 0.55])
+      box([0.05 + fx, -0.655, 0.50], [0.05, 0.025, 0.50], louv);
+    box([0.05, -0.655, 0.765], [1.55, 0.02, 0.045], acc);
+    box([0.905, 0.10, 0.62], [0.02, 0.30, 0.16], acc);
+    for (const sz of [0.30, 0.40, 0.50]) box([0.905, 0.50, sz], [0.02, 0.34, 0.045], fan);
+    box([-0.52, -0.80, 0.21], [0.50, 0.32, 0.36], body);
+    box([-0.52, -0.80, 0.41], [0.54, 0.36, 0.04], roof);
+    box([-0.52, -0.945, 0.19], [0.40, 0.02, 0.27], glass);
+    box([0.05, 0.50, 0.93], [1.46, 0.42, 0.16], unit);
+    for (const fx of [-0.48, -0.12, 0.24, 0.60])
+      cyl([0.05 + fx - 0.06, 0.50, 1.015], 0.135, 0.05, fan, null, true);
+    cyl([0.05, 0.10, 0.875], 0.03, 1.30, unit, [0, 90, 0], true);
+    // faint heat vapor shimmering off the rooftop cooling fans
+    const vap = mat('#e8ecf1', { rough: 0.95, emit: '#ffffff', emitStr: 0.12 });
+    tagPuff(uvsphere([-0.49, 0.50, 1.12], 0.085, vap, [1, 1, 0.85]), 0);
+    tagPuff(uvsphere([-0.45, 0.54, 1.24], 0.07, vap), 1);
+    tagPuff(uvsphere([0.59, 0.50, 1.14], 0.08, vap, [1, 1, 0.9]), 2);
+    tagPuff(uvsphere([0.63, 0.46, 1.26], 0.065, vap), 3);
+    rec.winMats.push(glass, acc);
+  }
+  const HOME_WALLS = ['#e8d8b8', '#d9c6a8', '#c8d4e2', '#e2cdc4', '#d6e0c8'];
+  function pvMats() {
+    return { pv: mat('#2d5fc0', { rough: 0.25, emit: '#2d5fc0', emitStr: 0.18 }),
+             frm: mat('#eef1f5', { rough: 0.45, metal: 0.3 }) };
+  }
+  function b_home(rec, seed) {
+    const wall = mat(HOME_WALLS[seed % HOME_WALLS.length]),
+      roof = mat(seed % 2 ? '#8a5a44' : '#566270'),
+      win = mat('#e8d889', { emit: '#ffd978', emitStr: 0.05, unique: true }),
+      door = mat('#7a5a3a');
+    box([0, 0, 0.17], [0.55, 0.45, 0.34], wall);
+    prism([0, 0, 0.34], [0.62, 0.52, 0.20], roof);
+    box([0, -0.228, 0.12], [0.12, 0.02, 0.20], door);
+    box([0.15, -0.228, 0.215], [0.13, 0.015, 0.10], win);
+    box([0.282, 0.05, 0.20], [0.015, 0.16, 0.10], win);
+    if (rec.b.rooftop) {       // upgrade: panel array on the sun-side roof slope
+      const { pv, frm } = pvMats();
+      const th = Math.atan2(0.20, 0.31), sn = Math.sin(th), cs = Math.cos(th), deg = th * 180 / Math.PI;
+      const sp = (t, y, lift) => [t * 0.31 + lift * sn, y, 0.54 - t * 0.20 + lift * cs];
+      box(sp(0.50, 0, 0.012), [0.34, 0.40, 0.018], frm, [0, deg, 0]);
+      for (const t of [0.32, 0.70]) for (const y of [-0.10, 0.10])
+        box(sp(t, y, 0.030), [0.13, 0.16, 0.02], pv, [0, deg, 0]);
+    }
+    rec.winMats.push(win);
+  }
+  function b_apartment(rec, seed) {
+    const body = mat(['#b07a52', '#9a8a78', '#8a93a3'][seed % 3]),
+      roofm = mat('#6b6f76'),
+      win = mat('#cfdcea', { emit: '#ffd978', emitStr: 0.05, unique: true });
+    box([0, 0, 0.5], [0.6, 0.52, 1.0], body);
+    box([0, 0, 1.02], [0.64, 0.56, 0.05], roofm);
+    for (let f = 0; f < 3; f++) {
+      const z = 0.25 + f * 0.28;
+      box([0, -0.265, z], [0.5, 0.012, 0.12], win);
+      box([0.305, 0, z], [0.012, 0.42, 0.12], win);
+    }
+    if (rec.b.rooftop) {       // upgrade: tilted panel rows on the flat roof
+      const { pv, frm } = pvMats();
+      for (const ry of [-0.14, 0.14]) {
+        box([0, ry, 1.085], [0.50, 0.20, 0.018], pv, [24, 0, 0]);
+        box([0, ry, 1.078], [0.52, 0.22, 0.008], frm, [24, 0, 0]);
+      }
+    }
+    rec.winMats.push(win);
+  }
+
+  const BUILDERS = {
+    solar: b_solar, rooftop: b_rooftop, wind: b_wind, geothermal: b_geothermal,
+    battery: b_battery, hydro: b_hydro, nuclear: b_nuclear, gas: b_gas,
+    peaker: b_peaker, coal: b_coal, oil: b_oil, datacenter: b_datacenter,
+    home: b_home, apartment: b_apartment,
+  };
+
+  /* --------------------------- init / scene --------------------------- */
+  function init(cnv, tintDiv) {
+    canvas = cnv; tintEl = tintDiv || null;
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+    renderer.setPixelRatio(1);            // chunky pixels, not device pixels
+    canvas.style.imageRendering = 'pixelated';
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color('#0a0e18');
+
+    camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
+
+    hemi = new THREE.HemisphereLight(0xbcd6ee, 0x46443c, 0.9);
+    scene.add(hemi);
+
+    sun = new THREE.DirectionalLight(0xffffff, 2.2);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const sc = sun.shadow.camera;
+    sc.left = -34; sc.right = 34; sc.top = 34; sc.bottom = -34; sc.near = 1; sc.far = 220;
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.025;
+    sunTarget = new THREE.Object3D();
+    scene.add(sunTarget);
+    sun.target = sunTarget;
+    scene.add(sun);
+
+    moon = new THREE.DirectionalLight(0x8090c0, 0.0);
+    moon.position.set(-30, 50, -20);
+    scene.add(moon);
+
+    resize();
+  }
+  const ready = () => !!renderer;
+
+  function resize(w, h) {
+    if (!renderer) return;
+    const wrap = canvas.parentElement;
+    w = w || wrap.clientWidth; h = h || wrap.clientHeight;
+    // low-res internal buffer, stretched to full size by CSS (nearest-neighbor)
+    renderer.setSize(Math.ceil(w / PIXEL_SCALE), Math.ceil(h / PIXEL_SCALE), false);
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    updateCamera();
+  }
+  function setPixelScale(s) {
+    PIXEL_SCALE = Math.max(1, s | 0) || 2;
+    resize();
+  }
+
+  function updateCamera() {
+    const w = canvas.clientWidth || canvas.width, h = canvas.clientHeight || canvas.height;
+    const halfW = w / 2 / CAM.zoom, halfH = h / 2 / CAM.zoom;
+    camera.left = -halfW; camera.right = halfW; camera.top = halfH; camera.bottom = -halfH;
+    camera.position.set(CAM.tx, 0, CAM.tz).addScaledVector(CAM_DIR, CAM_DIST);
+    camera.lookAt(CAM.tx, 0, CAM.tz);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+  }
+
+  /* --------------------------- world build ---------------------------- */
+  const worldX = col => col - GRIDN / 2 + 0.5;
+  const worldZ = row => row - GRIDN / 2 + 0.5;
+
+  function disposeGroup(root) {
+    root.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+  }
+
+  function buildWorld(S, gridN) {
+    GRIDN = gridN;
+    boundState = S;
+    recs = []; recByBuilding = new Map(); tileInfo = []; lastBlackoutKey = '\0';
+    if (worldGroup) { scene.remove(worldGroup); disposeGroup(worldGroup); }
+    worldGroup = new THREE.Group();
+    scene.add(worldGroup);
+
+    // --- terrain: one instanced block mesh per sprite variant ---
+    const tiles = S.tiles.flat();
+    terrainMeshes = [];
+    const landGeo = makeLandGeo(), waterGeo = makeWaterGeo();
+    const groups = new Map();          // "type|variantFile" -> tile list
+    for (const t of tiles) {
+      const surf = TILE_BLOCKS[t.type] || TILE_BLOCKS.grass;
+      let r = fract(Math.sin(t.col * 269.5 + t.row * 183.3) * 43758.55), file = surf.variants[0][0];
+      for (const [f, w] of surf.variants) { file = f; r -= w; if (r <= 0) break; }
+      const key = t.type + '|' + file;
+      if (!groups.has(key)) groups.set(key, { surf, file, list: [] });
+      groups.get(key).list.push(t);
+    }
+    const m4 = new THREE.Matrix4(), col3 = new THREE.Color();
+    for (const { surf, file, list } of groups.values()) {
+      const isWater = !!surf.water;
+      const blockMat = new THREE.MeshStandardMaterial({
+        color: srgb(surf.tint), map: groundTex(file),
+        roughness: isWater ? 0.35 : 0.95, metalness: 0,
+      });
+      let mesh;
+      if (isWater) {
+        blockMat.emissive = srgb('#1d4d80'); blockMat.emissiveIntensity = 0.18;
+        const sideMat = new THREE.MeshStandardMaterial({ color: srgb('#23445e'), roughness: 0.8 });
+        // BoxGeometry material order: +x,-x,+y(top),-y,+z,-z
+        mesh = new THREE.InstancedMesh(waterGeo,
+          [sideMat, sideMat, blockMat, sideMat, sideMat, sideMat], list.length);
+      } else {
+        mesh = new THREE.InstancedMesh(landGeo, blockMat, list.length);
+      }
+      mesh.receiveShadow = true;
+      list.forEach((t, i) => {
+        const jitter = 0.96 + 0.07 * fract(Math.sin(t.col * 127.1 + t.row * 311.7) * 43758.55);
+        col3.setScalar(jitter);
+        m4.identity();
+        if (isWater) m4.setPosition(worldX(t.col), -WATER_DROP - (BLOCK_H - WATER_DROP) / 2, worldZ(t.row));
+        else m4.setPosition(worldX(t.col), -BLOCK_H / 2, worldZ(t.row));
+        mesh.setMatrixAt(i, m4);
+        mesh.setColorAt(i, col3);
+        tileInfo[t.row * GRIDN + t.col] = { mesh, idx: i, baseColor: col3.clone(), nb: t.nb };
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      terrainMeshes.push(mesh);
+      worldGroup.add(mesh);
+    }
+
+    // --- faint tile grid for placement readability ---
+    const gpos = [];
+    for (let i = 0; i <= GRIDN; i++) {
+      const a = i - GRIDN / 2;
+      gpos.push(-GRIDN / 2, 0.013, a, GRIDN / 2, 0.013, a);
+      gpos.push(a, 0.013, -GRIDN / 2, a, 0.013, GRIDN / 2);
+    }
+    const ggeo = new THREE.BufferGeometry();
+    ggeo.setAttribute('position', new THREE.Float32BufferAttribute(gpos, 3));
+    const grid = new THREE.LineSegments(ggeo,
+      new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.08 }));
+    worldGroup.add(grid);
+
+    // --- decorations: trees on forest, rocks on mountain ---
+    addDecorations(tiles);
+
+    // --- hover/placement highlight ---
+    hoverMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3, depthWrite: false }));
+    hoverMesh.rotation.x = -Math.PI / 2;
+    hoverMesh.position.y = 0.02;
+    hoverMesh.renderOrder = 5;
+    hoverMesh.visible = false;
+    worldGroup.add(hoverMesh);
+
+    // --- existing buildings ---
+    for (const b of S.buildings) addBuilding(S, b);
+
+    centerOn();
+  }
+  const fract = x => x - Math.floor(x);
+
+  // Decorations: procedural low-poly trees built from real geometry (no
+  // sprite assets). Conifers are cones, broadleaves are squashed icosahedra,
+  // both on short trunks, instanced per part and lit/shadowed by the scene
+  // like buildings — so day/night needs no special handling here.
+  const TREE_RULES = {       // per tile type: spawn chance, trees per tile, conifer share
+    forest:   { chance: 0.90, count: [2, 3], conifer: 0.7 },
+    grass:    { chance: 0.16, count: [1, 1], conifer: 0.3 },
+    suburban: { chance: 0.28, count: [1, 1], conifer: 0.2 },
+    mountain: { chance: 0.15, count: [1, 1], conifer: 1.0 },
+  };
+  function addDecorations(tiles) {
+    propMats = []; propByTile = new Map();
+    const rnd = seedRand(7);
+    const trees = [];                              // {t, x, z, s, rot, conifer}
+    for (const t of tiles) {
+      if (t.building || t.occupied) continue;
+      const rule = TREE_RULES[t.type];
+      if (!rule || rnd() > rule.chance) continue;
+      const n = rule.count[0] + Math.floor(rnd() * (rule.count[1] - rule.count[0] + 1));
+      for (let k = 0; k < n; k++) {
+        trees.push({
+          t, x: worldX(t.col) + (rnd() - 0.5) * 0.55, z: worldZ(t.row) + (rnd() - 0.5) * 0.55,
+          s: 0.75 + rnd() * 0.55, rot: rnd() * Math.PI * 2, conifer: rnd() < rule.conifer,
+        });
+      }
+    }
+    if (!trees.length) return;
+
+    // geometry: trunk shared by both kinds; canopies anchored at trunk top
+    const trunkGeo = new THREE.CylinderGeometry(0.035, 0.055, 0.16, 5);
+    trunkGeo.translate(0, 0.08, 0);
+    const coneGeo = new THREE.ConeGeometry(0.21, 0.52, 6);
+    coneGeo.translate(0, 0.38, 0);
+    const blobGeo = new THREE.IcosahedronGeometry(0.21, 0);
+    blobGeo.scale(1, 0.85, 1); blobGeo.translate(0, 0.32, 0);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: srgb('#6b4a32'), roughness: 0.9, flatShading: true });
+    const leafMat  = new THREE.MeshStandardMaterial({ color: 0xffffff,        roughness: 0.85, flatShading: true });
+
+    const conifers = trees.filter(p => p.conifer), blobs = trees.filter(p => !p.conifer);
+    const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, trees.length);
+    const coneMesh  = conifers.length ? new THREE.InstancedMesh(coneGeo, leafMat, conifers.length) : null;
+    const blobMesh  = blobs.length    ? new THREE.InstancedMesh(blobGeo, leafMat, blobs.length)    : null;
+
+    const m4 = new THREE.Matrix4(), v3 = new THREE.Vector3(), s3 = new THREE.Vector3();
+    const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), col3 = new THREE.Color();
+    const place = (mesh, idx, p) => {
+      q.setFromAxisAngle(up, p.rot);
+      m4.compose(v3.set(p.x, 0, p.z), q, s3.setScalar(p.s));
+      mesh.setMatrixAt(idx, m4);
+      const key = p.t.row * GRIDN + p.t.col;
+      if (!propByTile.has(key)) propByTile.set(key, []);
+      propByTile.get(key).push({ mesh, idx, matrix: m4.clone() });
+    };
+    trees.forEach((p, i) => place(trunkMesh, i, p));
+    conifers.forEach((p, i) => {
+      place(coneMesh, i, p);
+      coneMesh.setColorAt(i, col3.setHSL(0.36 + (p.s - 1) * 0.04, 0.45, 0.26 + (p.rot / Math.PI) * 0.02));
+    });
+    blobs.forEach((p, i) => {
+      place(blobMesh, i, p);
+      blobMesh.setColorAt(i, col3.setHSL(0.27 + (p.s - 1) * 0.06, 0.5, 0.32 + (p.rot / Math.PI) * 0.03));
+    });
+    for (const mesh of [trunkMesh, coneMesh, blobMesh]) {
+      if (!mesh) continue;
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      worldGroup.add(mesh);
+    }
+  }
+  function seedRand(seed) {
+    let s = seed >>> 0 || 1;
+    return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  }
+
+  /* --------------------------- buildings ------------------------------ */
+  function addBuilding(S, b) {
+    if (S !== boundState || !worldGroup) return;     // world not built (yet) for this state
+    if (recByBuilding.has(b)) return;
+    const key = b.plant || b.kind;
+    const builder = BUILDERS[key];
+    if (!builder) return;
+    const tile = S.tiles[b.row][b.col];
+    const rec = { b, group: new THREE.Group(), winMats: [], puffs: [], rotor: null, nb: tile.nb };
+    G = rec.group; CURREC = rec;
+    const seed = ((b.col * 73856093) ^ (b.row * 19349663)) >>> 0;
+    builder(rec, seed);
+    G = null; CURREC = null;
+    // densify smoke/steam into fuller plumes: clone each emitter a couple of
+    // times at staggered phases so the drifting trail reads as continuous
+    const COPIES = 3, basePuffs = rec.puffs.slice();
+    for (const p of basePuffs) for (let k = 1; k < COPIES; k++) {
+      const m = p.mesh.clone();        // shares geometry + material (cheap)
+      rec.group.add(m);
+      rec.puffs.push({ mesh: m, baseX: p.baseX, baseY: p.baseY, baseZ: p.baseZ,
+        phase: p.phase + k / COPIES, baseS: p.baseS.clone() });
+    }
+    const n = b.size || 1;
+    rec.group.position.set(
+      worldX(b.col) + (n - 1) / 2,
+      tile.type === 'water' ? -WATER_DROP : 0,
+      worldZ(b.row) + (n - 1) / 2);
+    // hide decoration billboards under the new footprint
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    rec.hiddenProps = [];
+    for (let dr = 0; dr < n; dr++) for (let dc = 0; dc < n; dc++) {
+      const list = propByTile.get((b.row + dr) * GRIDN + (b.col + dc));
+      if (!list) continue;
+      for (const p of list) {
+        p.mesh.setMatrixAt(p.idx, zero);
+        p.mesh.instanceMatrix.needsUpdate = true;
+        rec.hiddenProps.push(p);
+      }
+    }
+    if (key === 'home' || key === 'apartment')        // orientation variety
+      rec.group.rotation.y = (seed % 4) * Math.PI / 2;
+    const s = Math.max(0.001, b.scale ?? 1);
+    rec.group.scale.set(s, s, s);
+    worldGroup.add(rec.group);
+    recs.push(rec);
+    recByBuilding.set(b, rec);
+  }
+
+  function removeBuilding(b) {
+    const rec = recByBuilding.get(b);
+    if (!rec) return;
+    worldGroup.remove(rec.group);
+    disposeGroup(rec.group);
+    for (const p of rec.hiddenProps || []) {     // restore hidden decorations
+      p.mesh.setMatrixAt(p.idx, p.matrix);
+      p.mesh.instanceMatrix.needsUpdate = true;
+    }
+    recByBuilding.delete(b);
+    recs = recs.filter(r => r !== rec);
+  }
+
+  /* --------------------------- camera controls ------------------------ */
+  const _ray = new THREE.Raycaster();
+  const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const _v3 = new THREE.Vector3();
+  function groundPoint(mx, my, out) {
+    const w = canvas.clientWidth || canvas.width, h = canvas.clientHeight || canvas.height;
+    _v3.set((mx / w) * 2 - 1, -(my / h) * 2 + 1, 0);
+    _ray.setFromCamera(_v3, camera);
+    return _ray.ray.intersectPlane(_groundPlane, out || new THREE.Vector3());
+  }
+  function pickTile(mx, my) {
+    const p = groundPoint(mx, my);
+    if (!p) return null;
+    const col = Math.floor(p.x + GRIDN / 2), row = Math.floor(p.z + GRIDN / 2);
+    if (col < 0 || row < 0 || col >= GRIDN || row >= GRIDN) return null;
+    return { col, row };
+  }
+  const _p0 = new THREE.Vector3(), _p1 = new THREE.Vector3();
+  function pan(x0, y0, x1, y1) {
+    if (!groundPoint(x0, y0, _p0) || !groundPoint(x1, y1, _p1)) return;
+    CAM.tx -= _p1.x - _p0.x;
+    CAM.tz -= _p1.z - _p0.z;
+    updateCamera();
+  }
+  function zoomAt(mx, my, f) {
+    groundPoint(mx, my, _p0);
+    CAM.zoom = Math.min(150, Math.max(9, CAM.zoom * f));
+    updateCamera();
+    if (groundPoint(mx, my, _p1)) { CAM.tx += _p0.x - _p1.x; CAM.tz += _p0.z - _p1.z; }
+    updateCamera();
+  }
+  function centerOn() {
+    CAM.tx = 0; CAM.tz = 0;
+    const w = canvas.clientWidth || canvas.width, h = canvas.clientHeight || canvas.height;
+    CAM.zoom = Math.max(12, Math.min(w / (GRIDN * 1.45), h / (GRIDN * 0.95)));
+    updateCamera();
+  }
+
+  /* --------------------------- hover highlight ------------------------ */
+  function setHover(col, row, size, state) {
+    if (!hoverMesh) return;
+    if (col == null) { hoverMesh.visible = false; return; }
+    hoverMesh.visible = true;
+    hoverMesh.scale.set(size, size, 1);
+    hoverMesh.position.set(worldX(col) + (size - 1) / 2, 0.02, worldZ(row) + (size - 1) / 2);
+    const m = hoverMesh.material;
+    if (state === 'ok') { m.color.set(0x44ff66); m.opacity = 0.38; }
+    else if (state === 'bad') { m.color.set(0xff4444); m.opacity = 0.38; }
+    else { m.color.set(0xffffff); m.opacity = 0.22; }
+  }
+
+  /* --------------------------- day/night ------------------------------ */
+  function dayAmount(t) {
+    if (t < 0.05 || t > 0.55) return 0;
+    if (t < 0.15) return (t - 0.05) / 0.10;
+    if (t > 0.45) return 1 - (t - 0.45) / 0.10;
+    return 1;
+  }
+  const SKY_NIGHT = new THREE.Color('#0b1026'), SKY_DAY = new THREE.Color('#a8cdef'),
+    SKY_WARM = new THREE.Color('#e8915a');
+  const SUN_WARM = new THREE.Color('#ffd9a0'), SUN_WHITE = new THREE.Color('#fff7e8');
+  const _sky = new THREE.Color();
+  function updateLights(t) {
+    const day = dayAmount(t);
+    const warm = Math.exp(-Math.pow((t - 0.10) / 0.045, 2)) + Math.exp(-Math.pow((t - 0.50) / 0.045, 2));
+    _sky.copy(SKY_NIGHT).lerp(SKY_DAY, day).lerp(SKY_WARM, Math.min(1, warm) * 0.45);
+    scene.background.copy(_sky);
+
+    const p = Math.min(1, Math.max(0, (t - 0.05) / 0.5));
+    const el = (16 + 48 * Math.sin(Math.PI * p)) * Math.PI / 180;
+    const ang = (110 + 140 * p) * Math.PI / 180;        // east -> west sweep
+    sun.position.set(80 * Math.cos(ang) * Math.cos(el), 80 * Math.sin(el), 80 * Math.sin(ang) * Math.cos(el));
+    sun.intensity = 2.3 * day;
+    sun.color.copy(SUN_WARM).lerp(SUN_WHITE, Math.min(1, Math.sin(Math.PI * p) * 1.4));
+    sun.castShadow = day > 0.02;
+
+    moon.intensity = 0.32 * (1 - day);
+    hemi.intensity = 0.18 + 0.75 * day;
+    // billboard props are unlit; fake the lighting with a brightness multiply
+    const pb = 0.30 + 0.70 * day;
+    for (const m of propMats) m.color.setRGB(pb, pb, Math.min(1, pb * 1.18));
+    return day;
+  }
+
+  /* --------------------------- per-frame ------------------------------ */
+  function render(S, t, dt) {
+    if (!renderer || !boundState) return;
+    const eff = S.paused || S.over ? 0 : dt * S.speed;
+    animTime += eff;
+
+    const day = updateLights(t);
+    const isNight = day < 0.3;
+
+    // building animations
+    for (const rec of recs) {
+      const b = rec.b;
+      if (b.scale < 1) { const s = Math.max(0.001, b.scale); rec.group.scale.set(s, s, s); }
+      else if (rec.group.scale.x !== 1) rec.group.scale.set(1, 1, 1);
+      if (rec.rotor) rec.rotor.rotation.z = -animTime * 2.1;
+      for (const p of rec.puffs) {
+        const ph = fract(animTime * 0.16 + p.phase);
+        // gentle rise + accelerating downwind drift -> plume blows low across
+        // the landscape rather than straight up
+        p.mesh.position.set(
+          p.baseX + WIND.x * ph * ph,
+          p.baseY + 1.05 * ph,
+          p.baseZ + WIND.z * ph * ph);
+        // born small at the stack, billow outward, and stay full-bodied far
+        // downwind — only a quick fade-in at birth and a soft fade right at the
+        // tail, so the plume lingers across the landscape instead of decaying
+        const env = Math.min(1, Math.min(ph * 6, (1 - ph) * 2.2));
+        const sc = env * (0.55 + 1.5 * ph);
+        p.mesh.scale.set(p.baseS.x * sc, p.baseS.y * sc, p.baseS.z * sc);
+      }
+      // window glow
+      if (rec.winMats.length) {
+        const dark = S.blackout && S.blackoutSet.has(rec.nb);
+        const glow = isNight && !dark ? 1.4 : 0.05;
+        for (const wm of rec.winMats) if (wm.emissiveIntensity !== glow) wm.emissiveIntensity = glow;
+      }
+    }
+    // battery teal strips brighten with state-of-charge (dim when near empty)
+    if (battAccMat) battAccMat.emissiveIntensity = 0.15 + 1.35 * (S.batterySoC || 0);
+
+    // blackout tile dimming (only rewrite colors when the set changes)
+    const bk = (S.blackout ? 1 : 0) + ':' + [...S.blackoutSet].join(',');
+    if (bk !== lastBlackoutKey) {
+      lastBlackoutKey = bk;
+      const c = new THREE.Color();
+      for (const ti of tileInfo) {
+        if (!ti) continue;
+        const dim = S.blackout && S.blackoutSet.has(ti.nb) ? 0.45 : 1;
+        c.copy(ti.baseColor).multiplyScalar(dim);
+        ti.mesh.setColorAt(ti.idx, c);
+      }
+      for (const tm of terrainMeshes) if (tm.instanceColor) tm.instanceColor.needsUpdate = true;
+    }
+
+    // smog / clean-air tint overlay
+    if (tintEl) {
+      const smog = Math.max(0, (0.70 - S.renewPct) / 0.70);
+      const layers = [];
+      if (smog > 0.01) layers.push(`rgba(80,50,20,${(smog * 0.30).toFixed(3)})`);
+      if (S.renewPct > 0.85) layers.push('rgba(40,120,200,0.08)');
+      tintEl.style.background = layers.length
+        ? layers.map(c => `linear-gradient(${c},${c})`).join(',') : 'none';
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  /* --------------------------- public API ----------------------------- */
+  function refreshBuilding(S, b) {   // re-build a building's model (e.g. rooftop upgrade)
+    removeBuilding(b);
+    addBuilding(S, b);
+  }
+
+  return {
+    init, ready, resize, buildWorld, addBuilding, removeBuilding, refreshBuilding,
+    pickTile, pan, zoomAt, centerOn, setHover, render, setPixelScale,
+  };
+})();

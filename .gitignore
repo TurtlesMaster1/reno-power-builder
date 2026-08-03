@@ -1,0 +1,15 @@
+# Python asset-pipeline artifacts
+__pycache__/
+*.pyc
+tools/_raw/
+tools/_montage.png
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+
+# Local server / scratch
+*.log

@@ -1,0 +1,1440 @@
+/* =========================================================================
+   RENO POWER BUILDER — isometric energy-grid city builder
+   Simulation + UI (this file) with real-time 3D rendering via Three.js
+   (renderer3d.js). Building models are procedural low-poly geometry.
+   ========================================================================= */
+'use strict';
+
+/* ----------------------------- CONSTANTS ------------------------------- */
+const TILE_W = 128, TILE_H = 64;
+const GRID = 40;
+const YEAR_SECONDS = 18;          // one in-game year (one day/night cycle)
+const RENEW_SOURCES = new Set(['solar','wind','geothermal','hydro','rooftop','micro_hydro']);
+
+/* ----------------------------- PLANT TYPES ----------------------------- */
+// cap = MWh/yr capacity. fuel/op in $/yr. co2 tons/yr (fossil only).
+const PLANTS = {
+  solar:    { name:'Solar Farm',     cat:'renewable', build:20e6, cap:1_750_000, op:0.5e6, fuel:0, co2:0, size:2, h:30,  color:'#3a6ea5', solar:true,  tiles:['desert','grass','industrial','suburban','urban-medium'] },
+  rooftop:  { name:'Rooftop Solar',  cat:'renewable', build:5e6,  cap:350_000,   op:0.1e6, fuel:0, co2:0, size:1, h:30,  color:'#4f86c6', solar:true,  upgrade:true },
+  wind:     { name:'Wind Farm',      cat:'renewable', build:25e6, cap:1_050_000, op:0.8e6, fuel:0, co2:0, size:1, h:150, color:'#dfe7f0', wind:true,   tiles:['mountain','grass','industrial','desert'] },
+  geothermal:{name:'Geothermal',     cat:'renewable', build:40e6, cap:1_400_000, op:1.2e6, fuel:0, co2:0, size:1, h:70,  color:'#7d9c6b', tiles:['industrial','grass','mountain','desert'] },
+  battery:  { name:'Battery Storage',cat:'renewable', build:15e6, cap:0,         op:0.3e6, fuel:0, co2:0, size:1, h:48,  color:'#caa64a', store:500_000, tiles:['industrial','grass','suburban','urban-medium'] },
+  hydro:    { name:'Micro-Hydro',    cat:'renewable', build:30e6, cap:700_000,   op:0.4e6, fuel:0, co2:0, size:1, h:40,  color:'#3f8fb0', water:true, tiles:['water'] },
+  nuclear:  { name:'Nuclear',        cat:'renewable', build:120e6,cap:8_000_000, op:5e6,   fuel:0, co2:0, size:3, h:150, color:'#9fb0c4', locked:true, tiles:['industrial','grass'] },
+
+  gas:      { name:'Natural Gas',    cat:'fossil', build:30e6, cap:6_400_000, op:1e6,  fuel:14e6, co2:2_624_000, size:2, h:100, color:'#8a93a3', tiles:['industrial','grass'] },
+  peaker:   { name:'Peaker Gas',     cat:'fossil', build:15e6, cap:1_500_000, op:0.5e6,fuel:5e6,  co2:615_000,   size:1, h:90,  color:'#9aa0ab', tiles:['industrial','grass'] },
+  coal:     { name:'Coal',           cat:'fossil', build:20e6, cap:3_500_000, op:1e6,  fuel:7e6,  co2:3_185_000, size:2, h:120, color:'#5c5c63', smoke:true, tiles:['industrial','grass'] },
+  oil:      { name:'Oil / Diesel',   cat:'fossil', build:10e6, cap:800_000,   op:0.5e6,fuel:5e6,  co2:680_000,   size:1, h:80,  color:'#6e5a4a', tiles:['industrial','grass'] },
+};
+// non-plant building sprites
+const SPRITES = {
+  home:       { h:42,  color:'#c98a5a', size:1 },
+  apartment:  { h:92,  color:'#b07a52', size:1 },
+  datacenter: { h:110, color:'#5566aa', size:2 },
+};
+
+/* ----------------------------- TILE COLORS (minimap) ------------------- */
+const TILE_COLORS = {
+  grass:'#5f9e44', desert:'#cda35a', 'urban-dense':'#7d7d86', 'urban-medium':'#8f8f8f',
+  suburban:'#79a86a', water:'#3b78bd', mountain:'#8a7d6c', forest:'#2f6b35',
+  industrial:'#9a8c78', road:'#777',
+};
+
+/* ----------------------------- POLICIES -------------------------------- */
+const POLICIES = [
+  { id:'lights',   name:'Turn Off Lights Campaign', cost:1e6,  annual:0,     demand:-0.02, morale:2,  tag:'green',  desc:'Public education to cut household waste. Cheap, small impact.' },
+  { id:'code',     name:'Building Energy Code',     cost:5e6,  annual:0,     demand:-0.04, morale:1,  tag:'green',  desc:'Efficiency standards lower demand from new construction.' },
+  { id:'ev',       name:'EV Incentive Program',     cost:8e6,  annual:0,     demand:-0.01, morale:3,  tag:'green',  desc:'Shifts load toward daytime solar hours; modest demand cut.' },
+  { id:'carbon',   name:'Carbon Tax',               cost:0,    annual:10e6,  demand:0,     morale:-3, tag:'yellow', desc:'Generates revenue, but unpopular and politically risky.' },
+  { id:'weather',  name:'Weatherization Assistance',cost:15e6, annual:0,     demand:-0.08, morale:8,  tag:'green',  desc:'Insulation for low-income homes. Big demand cut, big morale gain.' },
+  { id:'greendc',  name:'Green DC Tax Incentive',   cost:0,    annual:-5e6,  demand:0,     morale:0,  tag:'yellow', desc:'Attracts data centers (+growth) that must run on renewables.', dcBonus:0.05 },
+  { id:'response', name:'Demand Response Program',  cost:3e6,  annual:0,     demand:0,     morale:0,  tag:'green',  desc:'Shave 12% off peak deficit — a buffer against blackouts.', peakShave:0.12 },
+  { id:'rate',     name:'Rate Assistance Program',  cost:0,    annual:-8e6,  demand:0,     morale:5,  tag:'yellow', desc:'Subsidizes bills for low income; softens price-related anger.', moraleBuffer:true },
+  { id:'nuclear',  name:'Nuclear Approval',         cost:10e6, annual:0,     demand:0,     morale:-5, tag:'red',    desc:'Overcome NIMBY politics to unlock nuclear plants in the menu.', unlockNuclear:true },
+  { id:'coalban',  name:'Coal Phase-Out Law',       cost:0,    annual:5e6,   demand:0,     morale:-2, tag:'yellow', desc:'Bans new coal and penalizes existing plants over time.', banCoal:true },
+];
+
+/* ----------------------------- CITIES ---------------------------------- */
+const CITIES = {
+  reno: {
+    key:'reno', name:'Reno, NV', sub:'The Biggest Little City',
+    generation:{ natural_gas:19_250_000, solar:7_000_000, geothermal:4_200_000, wind:1_400_000, hydro:1_050_000, coal:1_050_000, other:1_050_000 },
+    homes_start:180_000, r_homes:0.060, dc_start:3, r_dc:0.075, mwh_home:12, mwh_dc:250_000,
+    baseline:0.12, morale_start:70, budget:50e6,
+    target:0.85, year_target:15, solarMult:1.15, windMult:1.0,
+    win:"Reno's grid hit 85% renewable — the sky above the Biggest Little City is the clearest in decades.",
+  },
+  nyc: {
+    key:'nyc', name:'New York City, NY', sub:'The City That Never Stops Using Power',
+    generation:{ natural_gas:45_000_000, nuclear:20_000_000, hydro:8_000_000, solar:2_000_000, wind:2_000_000, oil:5_000_000 },
+    homes_start:3_400_000, r_homes:0.020, dc_start:45, r_dc:0.030, mwh_home:6, mwh_dc:200_000,
+    baseline:0.21, morale_start:65, budget:90e6,
+    target:0.70, year_target:20, solarMult:0.9, windMult:1.0,
+    win:"New York reached 70% renewable — a feat for the densest grid in America.",
+  },
+  seattle: {
+    key:'seattle', name:'Seattle, WA', sub:'The Emerald City',
+    generation:{ hydro:16_000_000, natural_gas:1_500_000, wind:500_000, solar:200_000 },
+    homes_start:380_000, r_homes:0.040, dc_start:15, r_dc:0.080, mwh_home:10, mwh_dc:210_000,
+    baseline:0.10, morale_start:75, budget:55e6,
+    target:0.98, year_target:15, solarMult:0.55, windMult:1.25,
+    win:"Seattle stayed 98% clean through the data-center boom. The Emerald City lives up to its name.",
+  },
+  la: {
+    key:'la', name:'Los Angeles, CA', sub:'City of Angels (and Sunshine)',
+    generation:{ natural_gas:50_000_000, solar:18_000_000, wind:6_000_000, nuclear:4_000_000, geothermal:2_000_000, hydro:3_000_000 },
+    homes_start:1_500_000, r_homes:0.025, dc_start:22, r_dc:0.035, mwh_home:8, mwh_dc:220_000,
+    baseline:0.25, morale_start:68, budget:80e6,
+    target:0.80, year_target:15, solarMult:1.3, windMult:1.0,
+    win:"LA hit 80% renewable, turning its abundant sunshine into the backbone of the grid.",
+  },
+  sf: {
+    key:'sf', name:'San Francisco, CA', sub:'Fog City',
+    generation:{ natural_gas:12_000_000, hydro:8_000_000, solar:4_000_000, wind:3_000_000, geothermal:1_000_000 },
+    homes_start:420_000, r_homes:0.015, dc_start:18, r_dc:0.030, mwh_home:7, mwh_dc:180_000,
+    baseline:0.27, morale_start:66, budget:65e6,
+    target:0.90, year_target:12, solarMult:0.70, windMult:1.40,
+    win:"Fog City reached 90% renewable, riding the Bay's wind and the Sierra's water.",
+  },
+};
+// difficulty hint for cards
+const DIFFICULTY = { reno:'★★☆ Balanced', nyc:'★★★ Hard (dense)', seattle:'★☆☆ Stay clean',
+  la:'★★☆ Solar-rich', sf:'★★★ Tight & pricey' };
+
+const GEN_TO_PLANT = { natural_gas:'gas', solar:'solar', geothermal:'geothermal', wind:'wind',
+  hydro:'hydro', coal:'coal', oil:'oil', nuclear:'nuclear' };
+
+/* ----------------------------- STATE ----------------------------------- */
+let S = null;
+let canvas, mini, mctx;
+
+function newState(cityKey){
+  const c = CITIES[cityKey];
+  const s = {
+    city:c, tiles:[], buildings:[], offmap:{ gen:0, renewGen:0, co2:0 },
+    time:0, year:1, speed:1, paused:false,
+    budget:c.budget, morale:c.morale_start, price:c.baseline,
+    fuelMult:1.0, demandMult:1.0,
+    placeMode:null, tab:'renewable',
+    hover:null, log:[],
+    // live computed
+    gen:0, renewGen:0, cleanGen:0, demand:0, co2:0, served:1, deficitPct:0, renewPct:0,
+    blackoutTimer:0, blackoutSet:new Set(), blackout:false,
+    homeSprites:0, dcSprites:0, dcRate:c.r_dc, homeRate:c.r_homes,
+    homesNow:c.homes_start, dcsNow:c.dc_start, blackoutYear:0,
+    batterySoC:0.6, batteryStore:0, batteryDispatch:0,
+    policies:new Set(), policyAnnual:0, peakShave:0, moraleBuffer:false,
+    bankruptYears:0, nuclearUnlocked:false, coalBanned:false,
+    won:false, over:false, demandScale:1, revenueBase:0,
+    // developer-mode overrides (see DEV PANEL section)
+    dev:{ noBankrupt:false, freeBuild:false, freezeMorale:false, dcFreeze:false, homeFreeze:false },
+  };
+  buildMap(s);
+  placeStartingPlants(s);
+  seedStartingHomes(s, 30);   // visual stand-ins for the existing housing stock
+  // normalize demand against NIGHTTIME generation (solar=0) so the grid
+  // survives the first few nights; daytime solar then provides visible surplus.
+  recalcGeneration(s, 0.8); // night reference, solar contributes nothing
+  const rawDemand = c.homes_start*c.mwh_home + c.dc_start*c.mwh_dc;
+  s.demandScale = (s.gen * 0.82) / rawDemand;
+  // economy: revenue base covers starting costs + ~30% margin at baseline price
+  const startCost = annualCosts(s);
+  s.revenueBase = startCost * 1.32 + 6e6;
+  return s;
+}
+
+/* ----------------------------- CITY MAPS --------------------------------
+   Hand-built 40x40 maps, one character per tile. Row 0 is the north edge,
+   column 0 the west edge. Edit the strings to reshape a city.
+   Legend: . grass   s suburban   m urban-medium   d urban-dense
+           i industrial   W water   M mountain   f forest   D desert     */
+const MAP_CHARS = { '.':'grass', s:'suburban', m:'urban-medium', d:'urban-dense',
+  i:'industrial', W:'water', M:'mountain', f:'forest', D:'desert' };
+
+const CITY_MAPS = {
+  // Reno: Sierra Nevada along the west edge, the Truckee River winding east
+  // through downtown toward the high desert, Sparks industrial corridor NE.
+  reno: [
+    'MMMMff..................DDDDDDDDDDDDDDDD',
+    'MMMMff..................DDDDDDDDDDDDDDDD',
+    'MMMMff..................DDDDDDDDDDDDDDDD',
+    'MMMMff..................DDDDDDDDDDDDDDDD',
+    'MMMMff..................DDDDDDDDDDDDDDDD',
+    'MMMMff..................DDDDDDDDDDDDDDDD',
+    'MMMMff....................DDDDDDDDDDDDDD',
+    'MMMMff....................DDDDDDDDDDDDDD',
+    'MMMMffssssssssss..........DDDDDDDDDDDDDD',
+    'MMMMffssssssssss..........DDDDDDDDDDDDDD',
+    'MMMMffssssssssss..........DDDDDDDDDDDDDD',
+    'MMMMffssssssssss..........DDDDDDDDDDDDDD',
+    'MMMMffssssssssss..........DDDDDDDDDDDDDD',
+    'MMMMffssssssssss...........iiiiiiiiDDDDD',
+    'MMMMffssssssssss...........iiiiiiiiDDDDD',
+    'MMMMffssssssssss...........iiiiiiiiDDDDD',
+    'MMMMff.......mmmmmmmmmm....iiiiiiii.....',
+    'MMMMff.......mmmmmmmmmm....iiiiiiii.....',
+    'MMMMff.......mmmmmmmmmm....iiiiiiii.....',
+    'MMMMfWWWWW...mmddddddmm............WWWWW',
+    'MMMMff...WWWWWWWWWdddmm.......WWWWWW....',
+    'MMMMff.......mmmmWWWWWWWWWWWWWW.........',
+    'MMMMff.......mmddddddmm.................',
+    'MMMMff.......mmddddddmm.................',
+    'MMMMff.......mmmmmmmmmm.................',
+    'MMMMff.......mmmmmmmmmm.................',
+    'MMMMff..sssssssssssssssssss.............',
+    'MMMMff..sssssssssssssssssss.............',
+    'MMMMff..sssssssssssssssssss.............',
+    'MMMMff..sssssssssssssssssss.............',
+    'MMMMff..sssssssssssssssssss.............',
+    'MMMMff..sssssssssssssssssss.............',
+    'MMMMff..sssssssssssssssssss.............',
+    'MMMMff..sssssssssssssssssss.............',
+    'MMMMMMff................................',
+    'MMMMMMff................................',
+    'MMMMMMff................................',
+    'MMMMMMMMff..............................',
+    'MMMMMMMMff..............................',
+    'MMMMMMMMff..............................',
+  ],
+  // NYC: Manhattan as a dense island between the Hudson and East River, with
+  // Central Park, the Jersey industrial waterfront, Brooklyn/Queens east, and
+  // the harbor opening south.
+  nyc: [
+    'mmmmmmmWWWWmmmmmmmmmmmmmmmmmmmmmmmmmmmmm',
+    'mmmmmmmWWWWmmmmmmmmmmmmmmmmmmmmmmmmmmmmm',
+    'mmmmmmmWWWWWWWWWWWWWmmmmmmmmmmmmmmmmmmmm',
+    'mmmmmmmWWWWddddddWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWddddddWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWddddddWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWddddddWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWddddddWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWd....dWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWd....dWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWd....dWWWddddmmmmmmmmssssssss',
+    'iiiiiiiWWWWd....dWWWddddmmmmmmmmssssssss',
+    'iiiiiiiWWWWd....dWWWddddmmmmmmmmssssssss',
+    'iiiiiiiWWWWd....dWWWddddmmmmmmmmssssssss',
+    'iiiiiiiWWWWd....dWWWddddmmmmmmmmssssssss',
+    'iiiiiiiWWWWd....dWWWddddmmmmmmmmssssssss',
+    'iiiiiiiWWWWddddddWWWddddmmmmmmmmssssssss',
+    'iiiiiiiWWWWddddddWWWddddmmmmmmmmssssssss',
+    'iiiiiiiWWWWddddddWWWddddmmmmmmmmssssssss',
+    'iiiiiiiWWWWddddddWWWddddmmmmmmmmssssssss',
+    'iiiiiiiWWWWddddddWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWddddddWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWddddddWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWddddddWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWddddddWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWddddddWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWddddddWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWWddddWWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWWddddWWWWddddmmmmmmmmssssssss',
+    'mmmmmmmWWWWWWWWWWWWWddddmmmmmmmmssssssss',
+    'mmmmmWWWWWWWWWWWWWWWWWmmmmmmssssssssssss',
+    'mmmmmWWWWWWWWWWWWWWWWWmmmmmmssssssssssss',
+    'mmmmmWWWWWWWWWWWWWWWWWmmmmmmssssssssssss',
+    'mmmmmWWWWWWWWWWWWWWWWWmmmmmmssssssssssss',
+    'ssssWWWWWWWWWWWWWWWWWWmmmmmmssssssssssss',
+    'ssssWWWWWWWWWWWWWWWWWWmmmmmmssssssssssss',
+    'ssssWWWWWWWWWWWWWWWWWWmmmmmmssssssssssss',
+    'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWssssssssss',
+    'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWssssssssss',
+    'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWssssssssss',
+  ],
+  // Seattle: Puget Sound down the west side, downtown on the waterfront,
+  // SODO industrial south of it, Lake Washington as the long north-south
+  // lake with Bellevue beyond, Cascades/Rainier in the southeast.
+  seattle: [
+    'WWWWWWWWWfffffffffffffff.......fffffffff',
+    'WWWWWWWWWfffffffffffffff.......fffffffff',
+    'WWWWWWWWWfffffffffffffff.......fffffffff',
+    'WWWWWWWWWfffffffffffffff.......fffffffff',
+    'WWWWWWWWWsssssssss..........WWWWssssffff',
+    'WWWWWWWWWsssssssss..........WWWWssssffff',
+    'WWWWWWWWWsssssssss..........WWWWssssffff',
+    'WWWWWWWWWsssssssss..........WWWWssssffff',
+    'WWWWWWWWWsssssssss..........WWWWssssffff',
+    'WWWWWWWWWsssssssss..........WWWWssssffff',
+    'WWWWWWWWWmmmmmmsssssssss....WWWWmmmmffff',
+    'WWWWWWWWWmmmmmmsssssssss....WWWWmmmmffff',
+    'WWWWWWWWWmmmmmmsssssssss....WWWWmmmmffff',
+    'WWWWWWWWWmmmmmmsssssssss....WWWWmmmmffff',
+    'WWWWWWWWWdddddmmmmmmssss....WWWWmmmmffff',
+    'WWWWWWWWWdddddmmmmmmssss....WWWWmmmmffff',
+    'WWWWWWWWWdddddmmmmmmssss....WWWWmmmmffff',
+    'WWWWWWWWWdddddmmmmmmssss....WWWWmmmmffff',
+    'WWWWWWWWWdddddmmmmmmssss....WWWWmmmmffff',
+    'WWWWWWWWWdddddmmmmmmssss....WWWWmmmmffff',
+    'WWWWWWWWWdddddmmmmmmssss....WWWWmmmmffff',
+    'WWWWWWWWWiiiiiimmmmsssss....WWWWssssffff',
+    'WWWWWWWWWiiiiiimmmmsssss....WWWWssssffff',
+    'WWWWWWWWWiiiiiimmmmsssss....WWWWssssffff',
+    'WWWWWWWWWiiiiiimmmmsssss....WWWWssssffff',
+    'WWWWWWWWWiiiiiimmmmsssss....WWWWssssffff',
+    'WWWWWWWWWiiiiiimmmmsssss....WWWWssssffff',
+    'WWWWWWWWWiiiiiimmmmsssss....WWWWssssffff',
+    'WWWWWWWWWssssssssss.........WWWWssssffff',
+    'WWWWWWWWWssssssssss.........WWWWssssffff',
+    'WWWWWWWWWssssssssss.........WWWWssssffff',
+    'WWWWWWWWWssssssssss.........WWWWssssffff',
+    'WWWWWWWWWssssssssss.........WWWWssssffff',
+    'WWWWWWWWWssssssssss.........WWWWssssffff',
+    'WWWWWWWWWssssssssss.............ssssffff',
+    'WWWWWWWWWssssssssss.............ssssffff',
+    'WWWWWWffff......MMMMMMMMMMMMMMffffffffff',
+    'WWWWWWffff......MMMMMMMMMMMMMMffffffffff',
+    'WWWWWWffff......MMMMMMMMMMMMMMffffffffff',
+    'WWWWWWffff......MMMMMMMMMMMMMMffffffffff',
+  ],
+  // LA: San Gabriel mountains across the north with the Mojave behind them,
+  // endless suburban sprawl in the basin, downtown towers in the middle,
+  // the port/industrial harbor south, Pacific along the southwest.
+  la: [
+    'MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMDDDDDDDDDD',
+    'MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMDDDDDDDDDD',
+    'MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMDDDDDDDDDD',
+    'MMMMMMMMMMMMMMMMMMMM..........DDDDDDDDDD',
+    'MMMMMMMMMMMMMMMMMMMM..........DDDDDDDDDD',
+    '..MMMMMMMMMMssssssssssssssssss....DDDDDD',
+    '..MMMMMMMMMMssssssssssssssssss....DDDDDD',
+    '..MMMMMMMMMMssssssssssssssssss....DDDDDD',
+    'WWssssssssssssssssssssssssssss....DDDDDD',
+    'WWssssssssssssssssssssssssssss....DDDDDD',
+    'WWssssssssssssssssssssssssssss....DDDDDD',
+    'WWssssssssssssssssssssssssssss....DDDDDD',
+    'WWssssssssssssssssssssssssssss....DDDDDD',
+    'WWWsssssssssssssmmmdddddmmmsssssssss....',
+    'WWWsssssssssssssmmmdddddmmmsssssssss....',
+    'WWWsssssssssssssmmmdddddmmmsssssssss....',
+    'WWWsssssssssssssmmmdddddmmmsssssssss....',
+    'WWWsssssssssssssmmmdddddmmmsssssssss....',
+    'WWWsssssssssssssmmmmmmmmmmmsssssssss....',
+    'WWWsssssssssssssmmmmmmmmmmmsssssssss....',
+    'WWWsssssssssssssmmmmmmmmmmmsssssssss....',
+    'WWWsssssssssssssmmmmmmmmmmmsssssssss....',
+    'WWWsssssssssssssmmmmmmmmmmmsssssssss....',
+    'WWWWssssssssssssssssssssssssssssss......',
+    'WWWWssssssssssssssssssssssssssssss......',
+    'WWWWssssssssssssssssssssssssssssss......',
+    'WWWWssssssssssssssssssssssssssssss......',
+    'WWWWssssssssssssssssssssssssssssss......',
+    'WWWWssssssssssiiiiiiiissssssssssss......',
+    'WWWWssssssssssiiiiiiiissssssssssss......',
+    'WWWWssssssssssiiiiiiiissssssssssss......',
+    'WWWWssssssssssiiiiiiiissssssssssss......',
+    'WWWWWWssssssssWWWWssssssssssssss........',
+    'WWWWWWssssssssWWWWssssssssssssss........',
+    'WWWWWWssssssssWWWWssssssssssssss........',
+    'WWWWWWssssssssWWWWssssssssssssss........',
+    'WWWWWWWWWWWWWWWWWWWWWWWWWWWWssssssss....',
+    'WWWWWWWWWWWWWWWWWWWWWWWWWWWWssssssss....',
+    'WWWWWWWWWWWWWWWWWWWWWWWWWWWWssssssss....',
+    'WWWWWWWWWWWWWWWWWWWWWWWWWWWWssssssss....',
+  ],
+  // SF: the peninsula with ocean west and the Bay east, the Golden Gate
+  // strait separating it from the Marin headlands, downtown at the NE tip,
+  // Golden Gate Park, South SF industrial, and the East Bay hills beyond.
+  sf: [
+    'WWWWWWMMMMMMffffffWWWWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWMMMMMMffffffWWWWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWMMMMMMffffffWWWWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWMMMMMMffffffWWWWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWMMMMMMffffffWWWWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWsssssmmmmddddddWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWsssssmmmmddddddWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWsssssmmmmddddddWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWsssssmmmmddddddWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWsssssmmmmddddddWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWs.......mmmmmmmWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWs.......mmmmmmmWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWs.......mmmmmmmWWWWWWWWWWmmmmmmMMM',
+    'WWWWWWsssssssssmmmmmmWWWWWWWWWWiiimmmMMM',
+    'WWWWWWsssssssssmmmmmmWWWWWWWWWWiiimmmMMM',
+    'WWWWWWsssssssssmmmmmmWWWWWWWWWWiiimmmMMM',
+    'WWWWWWsssssssssmmmmmmWWWWWWWWWWiiimmmMMM',
+    'WWWWWWsssssssssmmmmmmWWWWWWWWWWiiimmmMMM',
+    'WWWWWWsssssssssmmmmmmWWWWWWWWWWiiimmmMMM',
+    'WWWWWWsssssssssmmiiiiWWWWWWWWWWiiisssMMM',
+    'WWWWWWsssssssssmmiiiiWWWWWWWWWWiiisssMMM',
+    'WWWWWWsssssssssmmiiiiWWWWWWWWWWiiisssMMM',
+    'WWWWWWsssssssssmmiiiiWWWWWWWWWWiiisssMMM',
+    'WWWWWWsssssssssmmiiiiWWWWWWWWWWiiisssMMM',
+    'WWWWWWsssssssssmmiiiiWWWWWWWWWWiiisssMMM',
+    'WWWWWWsssssssssssmmmm..WWWWWWssssssssMMM',
+    'WWWWWWsssssssssssmmmm..WWWWWWssssssssMMM',
+    'WWWWWWsssssssssssmmmm..WWWWWWssssssssMMM',
+    'WWWWWWsssssssssssmmmm..WWWWWWssssssssMMM',
+    'WWWWWWsssssssssssmmmm..WWWWWWssssssssMMM',
+    'WWWWWWsssssssssssmmmm..WWWWWWssssssssMMM',
+    'WWWWWWssssssssssssmmm...WWWssssssssssMMM',
+    'WWWWWWssssssssssssmmm...WWWssssssssssMMM',
+    'WWWWWWssssssssssssmmm...WWWssssssssssMMM',
+    'WWWWWWssssssssssssmmm...WWWssssssssssMMM',
+    'WWWWWWssssssssssssmmm...WWWssssssssssMMM',
+    'WWWWWWssssssssssssmmm...WWWssssssssssMMM',
+  ],
+};
+
+function buildMap(s){
+  const map = CITY_MAPS[s.city.key];
+  for(let r=0;r<GRID;r++){
+    s.tiles[r]=[];
+    const line = map[r] || '';
+    for(let col=0;col<GRID;col++){
+      const ch = line[col];
+      const type = MAP_CHARS[ch] || 'grass';
+      if(!(ch in MAP_CHARS)) console.warn(`map ${s.city.key}: bad tile '${ch}' at row ${r} col ${col}`);
+      s.tiles[r][col] = { col, row:r, type, building:null, occupied:false,
+        nb: Math.floor(col/8)*100 + Math.floor(r/8) };
+    }
+  }
+  // distance to the nearest water tile (BFS) — drives waterfront desirability
+  const q=[];
+  for(const t of s.tiles.flat()){ t.waterDist = t.type==='water' ? 0 : Infinity; if(t.waterDist===0) q.push(t); }
+  for(let i=0;i<q.length;i++){
+    const t=q[i];
+    for(const [dc,dr] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      const n = s.tiles[t.row+dr] && s.tiles[t.row+dr][t.col+dc];
+      if(n && n.waterDist>t.waterDist+1){ n.waterDist=t.waterDist+1; q.push(n); }
+    }
+  }
+}
+
+// Only the water/land distinction matters: water plants need water, everything
+// else can go on any non-water tile (no grass/stone/etc. restriction).
+function buildable(tile, p){
+  if(tile.occupied || tile.building) return false;
+  if(p.water) return tile.type==='water';   // water plants (hydro) need water
+  return tile.type!=='water';               // everything else: any land tile
+}
+function footprintFree(s, col, row, size, p){
+  for(let dr=0;dr<size;dr++)for(let dc=0;dc<size;dc++){
+    const t = s.tiles[row+dr] && s.tiles[row+dr][col+dc];
+    if(!t) return false;
+    if(dr===0&&dc===0){ if(!buildable(t,p)) return false; }
+    else if(t.occupied||t.building||t.type==='water') return false;
+  }
+  return true;
+}
+function findSpot(s, p){
+  // random scan
+  for(let tries=0;tries<400;tries++){
+    const col = Math.floor(Math.random()*(GRID-p.size));
+    const row = Math.floor(Math.random()*(GRID-p.size));
+    if(footprintFree(s,col,row,p.size,p)) return {col,row};
+  }
+  return null;
+}
+
+// Prefer empty buildable tiles ADJACENT to existing development so the city
+// grows as a connected, dense core instead of scattering. Favors the most-
+// surrounded openings (fills gaps first). Falls back to a random seed.
+function findGrowthSpot(s, p){
+  const cands = [];
+  for(let row=0; row<GRID-p.size+1; row++){
+    for(let col=0; col<GRID-p.size+1; col++){
+      if(!footprintFree(s, col, row, p.size, p)) continue;
+      let n = 0;
+      for(let dr=-1; dr<=p.size; dr++) for(let dc=-1; dc<=p.size; dc++){
+        const t = s.tiles[row+dr] && s.tiles[row+dr][col+dc];
+        if(t && (t.building || t.occupied)) n++;
+      }
+      if(n > 0) cands.push({ col, row, n });
+    }
+  }
+  if(!cands.length) return findSpot(s, p);   // nothing built yet nearby -> seed
+  cands.sort((a,b)=> b.n - a.n);
+  const top = cands.slice(0, Math.max(1, Math.floor(cands.length*0.25)));
+  return top[Math.floor(Math.random()*top.length)];
+}
+
+/* ----------------------------- ZONING ---------------------------------
+   Houses, data centers, and power plants each grow in clusters of their own
+   kind. Residential ('res') is kept a few tiles away from industrial ('ind' =
+   data centers + power plants), and vice-versa, so neighborhoods don't mix. */
+function bgroupOf(kind, plantKey){
+  if(kind==='home'||kind==='apartment') return 'house';
+  if(kind==='datacenter') return 'dc';
+  if(plantKey==='solar') return 'solar';   // utility solar farms — own zone
+  if(plantKey==='wind')  return 'wind';     // wind farms — own zone
+  return plantKey ? 'plant' : null;
+}
+// zones are kept apart from one another: residential, industrial (data
+// centers + fossil/other plants), and solar & wind (each isolated in open land).
+function zoneOf(group){
+  if(group==='house') return 'res';
+  if(group==='solar') return 'sol';
+  if(group==='wind')  return 'wnd';
+  return group ? 'ind' : null;
+}
+
+// true if no opposite-zone building sits within `radius` tiles of the footprint
+function zoneClear(s, col, row, size, myZone, radius){
+  for(let r=row-radius; r<row+size+radius; r++){
+    const rowArr = s.tiles[r]; if(!rowArr) continue;
+    for(let c=col-radius; c<col+size+radius; c++){
+      const t = rowArr[c];
+      if(t && t.bgroup){ const z = zoneOf(t.bgroup); if(z && z!==myZone) return false; }
+    }
+  }
+  return true;
+}
+// number of same-group building tiles within `radius` (the cluster pull)
+function clusterScore(s, col, row, size, group, radius){
+  let n=0;
+  for(let r=row-radius; r<row+size+radius; r++){
+    const rowArr = s.tiles[r]; if(!rowArr) continue;
+    for(let c=col-radius; c<col+size+radius; c++){
+      const t = rowArr[c]; if(t && t.bgroup===group) n++;
+    }
+  }
+  return n;
+}
+// Site desirability beyond zoning: families pay extra for water views and
+// avoid harsh terrain; data centers want cheap inland land near the grid;
+// solar farms favor sunny desert, wind farms favor ridgelines.
+function siteScore(s, col, row, size, group){
+  const t = s.tiles[row][col];
+  const wd = t.waterDist;
+  let sc = 0;
+  if(group==='house'){
+    if(wd<=1) sc += 6; else if(wd<=2) sc += 4; else if(wd<=4) sc += 2;  // sea/river views
+    if(t.type==='forest') sc += 1;
+    if(t.type==='desert') sc -= 2;
+    if(t.type==='mountain') sc -= 3;
+  } else if(group==='dc'){
+    sc -= Math.max(0, 3-wd);             // waterfront is wasted on a windowless box
+    if(t.type==='industrial') sc += 4;   // cheap pre-zoned land
+    if(t.type==='mountain') sc -= 3;
+    sc += Math.min(3, clusterScore(s,col,row,size,'plant',3));  // hug the grid
+  } else if(group==='solar'){
+    if(t.type==='desert') sc += 4; else if(t.type==='grass') sc += 1;
+  } else if(group==='wind'){
+    if(t.type==='mountain') sc += 4;
+  } else if(group==='plant'){
+    if(t.type==='industrial') sc += 2;
+  }
+  return sc;
+}
+// Find a buildable footprint that (a) keeps clear of the opposite zone,
+// (b) prefers to sit beside same-kind buildings, and (c) weighs site
+// desirability (water views, terrain, grid access). Relaxes the keep-out
+// radius if space gets tight, so growth never hard-stalls.
+function findZonedSpot(s, p, group){
+  const myZone = zoneOf(group);
+  for(const avoidR of [4,2,1,0]){
+    const cands = [];
+    for(let row=0; row<GRID-p.size+1; row++){
+      for(let col=0; col<GRID-p.size+1; col++){
+        if(!footprintFree(s,col,row,p.size,p)) continue;
+        if(avoidR>0 && !zoneClear(s,col,row,p.size,myZone,avoidR)) continue;
+        const score = clusterScore(s,col,row,p.size,group,2)*2
+                    + siteScore(s,col,row,p.size,group);
+        cands.push({col,row,score});
+      }
+    }
+    if(!cands.length) continue;          // keep-out too strict here -> relax it
+    cands.sort((a,b)=>b.score-a.score);
+    const top = cands.filter(c=>c.score>=cands[0].score-1);  // near-best sites
+    return top[Math.floor(Math.random()*top.length)];
+  }
+  return findSpot(s, p);                  // last resort: anywhere buildable
+}
+
+function placeBuildingObj(s, col, row, kind, plantKey, capOverride){
+  const def = plantKey ? PLANTS[plantKey] : SPRITES[kind];
+  const size = def.size||1;
+  const b = { col, row, kind, plant:plantKey||null, size,
+    cap: capOverride!=null ? capOverride : (def.cap||0),
+    frontCol: col+size-1, frontRow: row+size-1, age:0, scale:0,
+    co2base: plantKey?PLANTS[plantKey].co2:0,
+    capRatio: (plantKey&&PLANTS[plantKey].cap)? (capOverride!=null?capOverride/PLANTS[plantKey].cap:1):1 };
+  const grp = bgroupOf(kind, plantKey);   // 'house' | 'dc' | 'plant' — drives zoning
+  for(let dr=0;dr<size;dr++)for(let dc=0;dc<size;dc++){
+    const t=s.tiles[row+dr][col+dc]; t.occupied=true; t.bgroup=grp;
+    if(dr===0&&dc===0) t.building=b; else t.occupied=true;
+  }
+  s.buildings.push(b);
+  R3D.addBuilding(s, b);   // no-op until the 3D world is built for this state
+  return b;
+}
+
+function placeStartingPlants(s){
+  const gen = s.city.generation;
+  for(const src in gen){
+    const total = gen[src];
+    const plantKey = GEN_TO_PLANT[src];
+    if(!plantKey){ // 'other' or unmapped -> off-map fixed
+      s.offmap.gen += total;
+      if(RENEW_SOURCES.has(src)) s.offmap.renewGen += total;
+      continue;
+    }
+    const p = PLANTS[plantKey];
+    // split into 1-3 plant objects
+    const n = total > p.cap*1.6 ? Math.min(3, Math.round(total/p.cap)) : 1;
+    const per = total/n;
+    let placed = 0;
+    for(let i=0;i<n;i++){
+      const spot = findZonedSpot(s, p, bgroupOf('plant', plantKey));
+      if(spot){ const b=placeBuildingObj(s, spot.col, spot.row, 'plant', plantKey, per); b.scale=1; placed++; }
+      else { s.offmap.gen += per; if(RENEW_SOURCES.has(plantKey)) s.offmap.renewGen += per;
+        s.offmap.co2 += p.co2 * (per/p.cap); }
+    }
+  }
+}
+
+function seedStartingHomes(s, n){
+  for(let i=0;i<n;i++){
+    const spot = findZonedSpot(s, {size:1}, 'house');
+    if(!spot) break;
+    const kind = (s.tiles[spot.row][spot.col].type==='urban-dense'||Math.random()<0.3)?'apartment':'home';
+    const b = placeBuildingObj(s, spot.col, spot.row, kind, null);
+    b.scale = 1;   // already built — no pop-in
+  }
+}
+
+/* ----------------------------- PICKING --------------------------------- */
+// 3D raycast against the ground plane (renderer3d.js) -> tile object
+function screenToTile(mx, my){
+  const p = R3D.pickTile(mx, my);
+  return p ? S.tiles[p.row][p.col] : null;
+}
+
+/* ----------------------------- SIMULATION ------------------------------ */
+function getSolarMult(t){
+  // t: 0..1 within year. day roughly t in [0.0,0.5]
+  if(t<0.05||t>0.55) return 0;
+  if(t<0.15) return (t-0.05)/0.10;
+  if(t>0.45) return 1-(t-0.45)/0.10;
+  return 1;
+}
+function recalcGeneration(s, tOverride){
+  const t = tOverride!=null ? tOverride : (s.time/YEAR_SECONDS)%1;
+  const solarMult = getSolarMult(t) * s.city.solarMult;
+  let gen=0, renew=0, clean=0, co2=0, battery=0;
+  let capTot=0, capRenew=0;   // nameplate-based mix (stable; drives HUD % + win)
+  for(const b of s.buildings){
+    if(b.rooftop){            // houses upgraded with rooftop solar panels
+      const rp = PLANTS.rooftop;
+      const out = rp.cap * solarMult;
+      gen += out; renew += out; clean += out;
+      capTot += rp.cap * s.city.solarMult; capRenew += rp.cap * s.city.solarMult;
+    }
+    if(b.kind!=='plant') continue;
+    const p = PLANTS[b.plant];
+    if(p.store){ battery += p.store; continue; }
+    let out = b.cap;
+    if(p.solar) out *= solarMult;
+    else if(p.wind) out *= s.city.windMult;
+    gen += out;
+    if(RENEW_SOURCES.has(b.plant)) renew += out;
+    if(p.co2===0) clean += out;
+    co2 += p.co2 * b.capRatio;
+    // nameplate (full-output) capacity for the renewable-mix metric
+    let nameplate = b.cap;
+    if(p.solar) nameplate *= s.city.solarMult; else if(p.wind) nameplate *= s.city.windMult;
+    capTot += nameplate;
+    if(RENEW_SOURCES.has(b.plant)) capRenew += nameplate;
+  }
+  // off-map fixed
+  gen += s.offmap.gen; renew += s.offmap.renewGen; co2 += s.offmap.co2;
+  clean += s.offmap.renewGen;
+  capTot += s.offmap.gen; capRenew += s.offmap.renewGen;
+  // battery dispatches on demand: it covers exactly the shortfall the rest of
+  // the grid leaves, for as long as charge remains. Depletion (tracked as real
+  // energy in update()) is the only limit — no blackouts above 0% charge.
+  const soc = s.batterySoC!=null ? s.batterySoC : 1;
+  const batt = (battery>0 && soc>0) ? Math.max(0, s.demand - gen) : 0;
+  gen += batt; renew += batt; clean += batt;
+  capTot += battery; capRenew += battery;
+  s.batteryDispatch = batt;
+  s.batteryStore = battery;        // total storage capacity (for the SoC meter)
+  s.gen=gen; s.renewGen=renew; s.cleanGen=clean; s.co2=co2;
+  s.renewPct = capTot>0 ? capRenew/capTot : 0;
+}
+function currentDemand(s){
+  // homesNow/dcsNow compound incrementally in update(), so rate changes (price,
+  // morale, outages…) only bend FUTURE growth instead of rescaling history
+  const c=s.city;
+  const dcLive = c.dc_start + s.dcSprites;                // demand counts only DCs that actually opened
+  let d = (s.homesNow*c.mwh_home + dcLive*c.mwh_dc) * s.demandScale * s.demandMult;
+  return { d, homes:s.homesNow, dcs:s.dcsNow };
+}
+function annualCosts(s){
+  let total=0;
+  for(const b of s.buildings){
+    if(b.rooftop) total += PLANTS.rooftop.op;
+    if(b.kind!=='plant') continue;
+    const p=PLANTS[b.plant];
+    total += p.op*b.capRatio + p.fuel*b.capRatio*s.fuelMult;
+  }
+  return total;
+}
+
+function update(dt){
+  if(S.over) return;
+  const eff = S.paused ? 0 : dt*S.speed;
+  S.time += eff;
+  // animate building pop-in
+  for(const b of S.buildings) if(b.scale<1){ b.scale=Math.min(1,b.scale+dt*3); }
+
+  // compound growth at the current (factor-driven) rates
+  const g = eff/YEAR_SECONDS;
+  S.homesNow *= Math.exp(S.homeRate*g);
+  S.dcsNow   *= Math.exp(S.dcRate*g);
+
+  const dem = currentDemand(S); S.demand = dem.d;   // demand first: dispatch needs it
+  recalcGeneration(S);
+  // battery state-of-charge tracks real energy: discharging removes exactly
+  // the energy dispatched (MWh), so the % meter is honest — blackouts can only
+  // start once it truly hits 0%. Charging needs grid surplus (85% efficient,
+  // capped at 4x capacity per year), so a sunny-day surplus refills the bank.
+  if(S.batteryStore>0){
+    const yearFrac = eff/YEAR_SECONDS;
+    if(S.batteryDispatch>0){
+      S.batterySoC = clamp(S.batterySoC - S.batteryDispatch*yearFrac/S.batteryStore, 0, 1);
+    } else {
+      const surplus = Math.max(0, S.gen - S.demand);
+      const charge = Math.min(surplus, S.batteryStore*4);
+      S.batterySoC = clamp(S.batterySoC + charge*0.85*yearFrac/S.batteryStore, 0, 1);
+    }
+  }
+  S.served = S.demand>0 ? Math.min(1, S.gen/S.demand) : 1;
+  let deficit = (S.demand - S.gen)/Math.max(1,S.demand);
+  deficit = Math.max(0, deficit - S.peakShave);   // demand-response buffer
+  S.deficitPct = deficit;
+
+  // blackout handling (continuous)
+  if(deficit > 0.08){
+    S.blackoutTimer += eff;
+    S.blackoutYear += eff;     // this year's outage time (drives growth outlook)
+    const nbCount = Math.ceil(deficit * 12);
+    selectBlackouts(nbCount);
+    S.blackout = true;
+    if(deficit > 0.30){ return gameOver(false, "GRID COLLAPSE: generation fell 30% below demand. Total blackout."); }
+    if(S.blackoutTimer > YEAR_SECONDS*0.6){ return gameOver(false, "PROLONGED BLACKOUT: the grid stayed in deficit too long. The city went dark."); }
+  } else {
+    S.blackoutTimer = Math.max(0, S.blackoutTimer - eff*2);
+    if(S.blackoutTimer===0){ S.blackout=false; S.blackoutSet.clear(); }
+  }
+
+  // demand spawns (visual)
+  spawnGrowth(dem);
+
+  // year boundary
+  const yr = Math.floor(S.time/YEAR_SECONDS)+1;
+  if(yr>S.year){ S.year=yr; yearEnd(); }
+
+  // continuous win check
+  if(!S.won && S.renewPct>=S.city.target && S.year<=S.city.year_target){
+    S.won=true; gameOver(true, S.city.win);
+  }
+}
+
+function selectBlackouts(count){
+  // pick residential neighborhoods to darken (rotate a bit by year)
+  const nbs=[...new Set(S.tiles.flat().map(t=>t.nb))];
+  const start=(S.year*3)%nbs.length;
+  S.blackoutSet=new Set();
+  for(let i=0;i<count&&i<nbs.length;i++) S.blackoutSet.add(nbs[(start+i)%nbs.length]);
+}
+
+function spawnGrowth(dem){
+  const c=S.city;
+  const wantHomes = Math.min(300, Math.floor((dem.homes/c.homes_start - 1)*140));
+  while(S.homeSprites < wantHomes){
+    const spot = findZonedSpot(S, {size:1, tiles:['suburban','urban-medium','urban-dense','grass']}, 'house');
+    if(!spot) break;
+    const kind = (S.tiles[spot.row][spot.col].type==='urban-dense'||Math.random()<0.3)?'apartment':'home';
+    placeBuildingObj(S, spot.col, spot.row, kind, null);
+    S.homeSprites++;
+  }
+  const wantDC = Math.floor(dem.dcs) - c.dc_start;
+  while(S.dcSprites < wantDC){
+    const spot = findZonedSpot(S, {size:2, tiles:['industrial','grass','suburban']}, 'dc');
+    if(!spot) break;
+    placeBuildingObj(S, spot.col, spot.row, 'datacenter', null);
+    S.dcSprites++;
+    log(`A data center opened. Demand jumps by ${fmtMWh(c.mwh_dc*S.demandScale)}.`, 'warn');
+  }
+}
+
+function yearEnd(){
+  // fuel price random walk
+  S.fuelMult = clamp(S.fuelMult*(1+(Math.random()-0.5)*0.18), 0.6, 1.7);
+  // Growth outlook: development responds to conditions (dev sliders freeze it)
+  const outage = Math.min(1, S.blackoutYear/YEAR_SECONDS);  // fraction of the year spent in blackout
+  if(!S.dev.homeFreeze){
+    let r = S.city.r_homes;
+    r -= (S.price - S.city.baseline) * 0.15;   // pricey power pushes families away
+    r += (S.morale - 60) * 0.0004;             // a happy city attracts movers
+    r -= outage * 0.05;                        // outages scare residents off
+    S.homeRate = clamp(r, -0.01, 0.10);
+  }
+  if(!S.dev.dcFreeze){
+    let r = S.city.r_dc;
+    // price elasticity vs the LOCAL baseline (a flat $0.10 reference froze
+    // DC growth permanently in expensive cities like NYC/LA/SF)
+    if(S.price>S.city.baseline) r -= (S.price-S.city.baseline)*3.0;
+    else r += (S.city.baseline-S.price)*2.0;
+    r += (S.renewPct - 0.5) * 0.04;            // clean grids attract tech tenants
+    r -= outage * 0.15;                        // DCs demand reliability above all
+    if(S.policies.has('greendc')) r += 0.05;
+    S.dcRate = Math.max(0, r);
+  }
+  S.blackoutYear = 0;
+  log(`Growth outlook — housing ${(S.homeRate>=0?'+':'')}${(S.homeRate*100).toFixed(1)}%/yr, data centers +${(S.dcRate*100).toFixed(1)}%/yr.`);
+
+  // economics
+  const costs = annualCosts(S);
+  const revenue = S.revenueBase * S.served * (S.price/S.city.baseline);
+  const net = revenue - costs + S.policyAnnual;
+  S.budget += net;
+
+  // morale from price
+  updateMorale();
+
+  // coal phase-out penalty
+  if(S.coalBanned) S.morale = clamp(S.morale-0.5,0,100);
+
+  // bankruptcy (disabled in dev mode)
+  if(S.budget<0 && !S.dev.noBankrupt){ S.bankruptYears++; if(S.bankruptYears>=2)
+      return gameOver(false,"BANKRUPTCY: the city ran a deficit two years running and the grid fund collapsed."); }
+  else S.bankruptYears=0;
+
+  const sign = net>=0?'+':'−';
+  log(`Year ${S.year}: revenue ${fmtMoney(revenue)}, costs ${fmtMoney(costs)} → net ${sign}${fmtMoney(Math.abs(net))}. `
+     +`Renewable ${(S.renewPct*100).toFixed(0)}%.`, net>=0?'good':'bad');
+  if(S.fuelMult>1.15) log(`Fuel prices are running hot (×${S.fuelMult.toFixed(2)}) — fossil plants cost more this year.`, 'warn');
+}
+
+function updateMorale(){
+  if(S.dev.freezeMorale) return;          // dev mode pins morale
+  const ratio = S.price/S.city.baseline;
+  let d=0;
+  if(ratio<0.8) d=0.5;
+  else if(ratio>2.0) d=-5;
+  else if(ratio>1.5) d=-2.5;
+  else if(ratio>1.2) d=-1.0;
+  if(S.blackout) d-=3;
+  if(S.moraleBuffer && d<0) d*=0.5;
+  S.morale = clamp(S.morale+d, 0, 100);
+  if(S.morale<=0) gameOver(false,"MORALE COLLAPSE: residents left in droves and the city emptied out.");
+  else if(S.morale<20 && d<0) log(`Morale is critically low (${S.morale.toFixed(0)}%). Citizens are furious about prices/blackouts.`, 'bad');
+}
+
+function gameOver(win, msg){
+  S.over=true; S.paused=true;
+  const box=document.getElementById('end-overlay');
+  const title=document.getElementById('end-title');
+  title.textContent = win?'🎉 You Win!':'Game Over';
+  title.className = win?'win':'lose';
+  document.getElementById('end-msg').textContent=msg;
+  box.classList.remove('hidden');
+}
+
+/* ----------------------------- ACTIONS --------------------------------- */
+function houseAt(tile){
+  let b=tile.building;
+  if(!b && tile.occupied){ // non-anchor cell of a multi-tile building
+    b = S.buildings.find(x => tile.col>=x.col && tile.col<x.col+x.size
+                           && tile.row>=x.row && tile.row<x.row+x.size);
+  }
+  return (b && (b.kind==='home'||b.kind==='apartment')) ? b : null;
+}
+function tryUpgradeRooftop(tile, p){
+  const b = houseAt(tile);
+  if(!b){ log('Rooftop solar installs on existing houses — click a home or apartment.', 'bad'); return; }
+  if(b.rooftop){ log('That house already has rooftop solar.', 'bad'); return; }
+  if(S.budget < p.build && !S.dev.freeBuild){ log(`Not enough budget for ${p.name} (${fmtMoney(p.build)}).`, 'bad'); return; }
+  if(!S.dev.freeBuild) S.budget -= p.build;
+  b.rooftop = true;
+  R3D.refreshBuilding(S, b);
+  recalcGeneration(S);
+  log(`${p.name} installed (−${fmtMoney(p.build)}). +${fmtMWh(p.cap)} sun-dependent capacity.`, 'good');
+  refreshBuildMenu();
+}
+function tryPlace(tile){
+  const key=S.placeMode;
+  if(key==='demolish') return tryDemolish(tile);
+  const p=PLANTS[key];
+  if(!p) return;
+  if(p.upgrade) return tryUpgradeRooftop(tile, p);
+  if(p.locked && !S.nuclearUnlocked){ log('Nuclear is locked. Pass the Nuclear Approval policy first.', 'bad'); return; }
+  if(key==='nuclear' && S.year<5){ log('Nuclear unlocks in Year 5+.', 'bad'); return; }
+  if(S.coalBanned && key==='coal'){ log('Coal is banned under the Phase-Out Law.', 'bad'); return; }
+  if(S.budget < p.build && !S.dev.freeBuild){ log(`Not enough budget for ${p.name} (${fmtMoney(p.build)}).`, 'bad'); return; }
+  if(!footprintFree(S, tile.col, tile.row, p.size, p)){
+    log(`Can't build ${p.name} there — needs ${p.size}×${p.size} of ${p.water?'water':'open land'}.`, 'bad'); return;
+  }
+  if(!S.dev.freeBuild) S.budget -= p.build;
+  placeBuildingObj(S, tile.col, tile.row, 'plant', key);
+  recalcGeneration(S);
+  const co2cut = p.co2===0 && p.cap>0 ? p.cap*0.41 : 0;
+  let m = `${p.name} built (−${fmtMoney(p.build)}). +${fmtMWh(p.cap)} capacity.`;
+  if(co2cut>0) m += ` Could displace ~${fmtTons(co2cut)} CO₂/yr (≈${Math.round(co2cut/4.6).toLocaleString()} cars).`;
+  log(m, 'good');
+  refreshBuildMenu();
+}
+function tryDemolish(tile){
+  let b=tile.building;
+  if(!b && tile.occupied){ // clicked a non-anchor cell of a multi-tile building
+    b = S.buildings.find(x => tile.col>=x.col && tile.col<x.col+x.size
+                           && tile.row>=x.row && tile.row<x.row+x.size);
+  }
+  if(!b) return;
+  const isPlant=b.kind==='plant';
+  const def=isPlant?PLANTS[b.plant]:SPRITES[b.kind];
+  const cost=isPlant?(def.build*0.20):0;
+  if(isPlant && S.budget<cost){ log(`Can't afford demolition (${fmtMoney(cost)}).`,'bad'); return; }
+  S.budget-=cost;
+  // free tiles
+  for(let dr=0;dr<b.size;dr++)for(let dc=0;dc<b.size;dc++){
+    const t=S.tiles[b.row+dr]&&S.tiles[b.row+dr][b.col+dc];
+    if(t){ t.occupied=false; t.bgroup=null; if(dr===0&&dc===0)t.building=null; }
+  }
+  S.buildings = S.buildings.filter(x=>x!==b);
+  R3D.removeBuilding(b);
+  recalcGeneration(S);
+  if(isPlant) log(`${def.name} demolished (−${fmtMoney(cost)} decommissioning).`, 'warn');
+  refreshBuildMenu();
+}
+
+function passPolicy(pol){
+  if(S.policies.has(pol.id)) return;
+  if(S.budget < pol.cost && !S.dev.freeBuild){ log(`Not enough budget for ${pol.name}.`,'bad'); return; }
+  if(!S.dev.freeBuild) S.budget -= pol.cost;
+  S.policies.add(pol.id);
+  recomputePolicyAnnual();   // carbon tax = +revenue, others = ongoing cost/subsidy
+  S.demandMult *= (1+ (pol.demand||0));
+  S.morale = clamp(S.morale + (pol.morale||0), 0, 100);
+  if(pol.peakShave) S.peakShave += pol.peakShave;
+  if(pol.moraleBuffer) S.moraleBuffer=true;
+  if(pol.unlockNuclear) S.nuclearUnlocked=true;
+  if(pol.banCoal) S.coalBanned=true;
+  log(`Policy passed: ${pol.name}.`, pol.tag==='red'?'warn':'good');
+  refreshBuildMenu();
+}
+function recomputePolicyAnnual(){
+  let a=0;
+  for(const id of S.policies){
+    const p=POLICIES.find(x=>x.id===id);
+    if(!p) continue;
+    if(p.id==='carbon') a += 10e6;        // revenue
+    else a -= Math.abs(p.annual);          // ongoing cost / subsidy
+  }
+  S.policyAnnual=a;
+}
+
+/* ----------------------------- RENDER (3D) ------------------------------
+   All drawing happens in renderer3d.js (Three.js). Here we only feed it the
+   hover/placement highlight and the time-of-day, then hand off the frame. */
+function render(dt){
+  const t=(S.time/YEAR_SECONDS)%1;
+  if(S.hover && S.placeMode && PLANTS[S.placeMode]){
+    const p=PLANTS[S.placeMode];
+    const hb = p.upgrade ? houseAt(S.hover) : null;
+    const ok = p.upgrade ? !!(hb && !hb.rooftop)
+                         : footprintFree(S, S.hover.col, S.hover.row, p.size, p);
+    R3D.setHover(S.hover.col, S.hover.row, p.upgrade?1:p.size, ok?'ok':'bad');
+  } else if(S.hover && S.placeMode==='demolish'){
+    R3D.setHover(S.hover.col, S.hover.row, 1, 'bad');
+  } else if(S.hover){
+    R3D.setHover(S.hover.col, S.hover.row, 1, 'plain');
+  } else R3D.setHover(null);
+  R3D.render(S, t, dt);
+}
+
+/* ----------------------------- MINIMAP --------------------------------- */
+function renderMini(){
+  const w=mini.width,h=mini.height;
+  mctx.fillStyle='#0a0e18'; mctx.fillRect(0,0,w,h);
+  const cell=Math.min(w/GRID,h/GRID);
+  for(let r=0;r<GRID;r++)for(let c=0;c<GRID;c++){
+    const t=S.tiles[r][c];
+    mctx.fillStyle = t.building?(t.building.kind==='plant'?'#ffd96b':'#cf8'):shadeMini(t.type);
+    mctx.fillRect(c*cell, r*cell, cell, cell);
+  }
+}
+function shadeMini(type){ return TILE_COLORS[type]||'#555'; }
+
+/* ----------------------------- HUD ------------------------------------- */
+function fmtMoney(v){ const m=v/1e6; return (m<0?'−$':'$')+Math.abs(m).toFixed(m>=100?0:1)+'M'; }
+function fmtMWh(v){ // v in MWh/yr
+  if(v>=1e6) return (v/1e6).toFixed(1)+'M MWh';
+  if(v>=1e3) return (v/1e3).toFixed(0)+'k MWh';
+  return Math.round(v)+' MWh';
+}
+function fmtTons(v){ if(v>=1e6) return (v/1e6).toFixed(1)+'M t'; return (v/1e3).toFixed(0)+'k t'; }
+function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+
+function updateHUD(){
+  document.getElementById('hud-year').textContent=S.year;
+  document.getElementById('hud-budget').textContent=fmtMoney(S.budget);
+  document.getElementById('hud-budget').style.color = S.budget<0?'var(--red)':'';
+  const mn=Math.round(S.morale);
+  document.getElementById('hud-morale-num').textContent=mn+'%';
+  document.getElementById('hud-morale-fill').style.width=mn+'%';
+  document.getElementById('hud-renew-num').textContent=Math.round(S.renewPct*100)+'%';
+  document.getElementById('hud-renew-fill').style.width=Math.round(S.renewPct*100)+'%';
+  document.getElementById('hud-target').textContent=Math.round(S.city.target*100)+'% by Yr '+S.city.year_target;
+  document.getElementById('hud-supply').textContent=fmtMWh(S.gen);
+  document.getElementById('hud-demand').textContent=fmtMWh(S.demand);
+  const margin=S.gen-S.demand;
+  const me=document.getElementById('hud-margin');
+  me.textContent=(margin>=0?'+':'−')+fmtMWh(Math.abs(margin));
+  me.style.color = margin>=0?'var(--green)':'var(--red)';
+  document.getElementById('hud-co2').textContent=fmtTons(S.co2);
+  // battery state-of-charge meter (only when storage is built)
+  const bwrap=document.getElementById('hud-battery-wrap');
+  if(S.batteryStore>0){
+    bwrap.style.display='';
+    const pct=Math.round(S.batterySoC*100);
+    document.getElementById('hud-battery-num').textContent=pct+'%';
+    document.getElementById('hud-battery-fill').style.width=pct+'%';
+  } else bwrap.style.display='none';
+  document.getElementById('blackout-warn').classList.toggle('hidden', !S.blackout);
+}
+
+let _logId=0;
+function log(msg, cls){
+  S.log.unshift({msg,cls,id:_logId++});
+  if(S.log.length>5) S.log.pop();
+  const el=document.getElementById('event-log');
+  el.innerHTML=S.log.map(l=>`<div class="log-item ${l.cls||''}">${l.msg}</div>`).join('');
+}
+
+/* ----------------------------- BUILD MENU ------------------------------ */
+function refreshBuildMenu(){
+  const wrap=document.getElementById('build-items');
+  wrap.innerHTML='';
+  if(S.tab==='policies'){ renderPolicies(wrap); return; }
+  if(S.tab==='demolish'){
+    wrap.innerHTML=`<div class="build-card" style="cursor:default"><div class="bc-name">Demolish mode</div>
+      <div class="bc-line">Click any building on the map to remove it. Plants cost 20% of build price to decommission.</div></div>`;
+    return;
+  }
+  const cat=S.tab; // renewable | fossil
+  for(const key in PLANTS){
+    const p=PLANTS[key];
+    if(p.cat!==cat) continue;
+    const locked = p.locked && !S.nuclearUnlocked;
+    const cantAfford = S.budget<p.build && !S.dev.freeBuild;
+    const card=document.createElement('div');
+    card.className='build-card'+(S.placeMode===key?' selected':'')+((locked||cantAfford)?' disabled':'');
+    let lines = p.cap>0 ? `${fmtMWh(p.cap)}/yr` : (p.store?`stores ${fmtMWh(p.store)}`:'');
+    let cost2 = p.fuel>0 ? `fuel ~${fmtMoney(p.fuel*S.fuelMult)}/yr` : `op ${fmtMoney(p.op)}/yr`;
+    let extra = p.co2>0 ? `CO₂ ${fmtTons(p.co2)}/yr` : '0 CO₂';
+    if(p.solar) extra+=' · sun-dependent';
+    if(p.wind && S.city.windMult>1) extra+=` · +${Math.round((S.city.windMult-1)*100)}% wind`;
+    card.innerHTML=`<div class="bc-top"><span class="bc-swatch" style="background:${p.color}"></span>
+      <span class="bc-name">${p.name}</span></div>
+      <div class="bc-cost">${fmtMoney(p.build)} ${locked?'🔒':''}</div>
+      <div class="bc-line">${lines} · ${p.upgrade?'house upgrade':p.size+'×'+p.size}</div>
+      <div class="bc-line">${cost2}</div>
+      <div class="bc-line">${extra}</div>`;
+    if(!locked) card.onclick=()=>{ S.placeMode = S.placeMode===key?null:key; updatePlaceHint(); refreshBuildMenu(); };
+    wrap.appendChild(card);
+  }
+}
+function renderPolicies(wrap){
+  for(const pol of POLICIES){
+    const passed=S.policies.has(pol.id);
+    const card=document.createElement('div');
+    card.className='build-card policy-card';
+    const ann = pol.id==='carbon'?`+${fmtMoney(10e6)}/yr`:(pol.annual?`−${fmtMoney(Math.abs(pol.annual))}/yr`:'one-time');
+    const eff = [];
+    if(pol.demand) eff.push(`${pol.demand>0?'+':''}${Math.round(pol.demand*100)}% demand`);
+    if(pol.morale) eff.push(`${pol.morale>0?'+':''}${pol.morale} morale`);
+    card.innerHTML=`<div class="bc-top"><span class="bc-name">${pol.name}</span>
+      <span class="policy-tag tag-${pol.tag}">${pol.tag}</span></div>
+      <div class="bc-cost">${pol.cost>0?fmtMoney(pol.cost):'Free'} · ${ann}</div>
+      <div class="bc-desc">${pol.desc}</div>
+      <div class="bc-line">${eff.join(' · ')}</div>`;
+    const btn=document.createElement('button');
+    btn.className='pass-btn'+(passed?' active':'');
+    btn.textContent=passed?'✓ Active':'Pass';
+    btn.disabled=passed || (S.budget<pol.cost && !S.dev.freeBuild);
+    btn.onclick=()=>passPolicy(pol);
+    card.appendChild(btn);
+    wrap.appendChild(card);
+  }
+}
+function updatePlaceHint(){
+  const hint=document.getElementById('place-hint');
+  if(S.placeMode==='demolish'){ hint.textContent='Click a building to demolish'; hint.classList.remove('hidden'); canvas.classList.add('placing'); }
+  else if(S.placeMode && PLANTS[S.placeMode].upgrade){ hint.textContent='Installing '+PLANTS[S.placeMode].name+' — click an existing house (Esc to cancel)';
+    hint.classList.remove('hidden'); canvas.classList.add('placing'); }
+  else if(S.placeMode){ hint.textContent='Placing '+PLANTS[S.placeMode].name+' — click a valid tile (Esc to cancel)';
+    hint.classList.remove('hidden'); canvas.classList.add('placing'); }
+  else { hint.classList.add('hidden'); canvas.classList.remove('placing'); }
+}
+
+/* ----------------------------- INPUT ----------------------------------- */
+function setupInput(){
+  let dragging=false, dragMoved=false, lastX=0,lastY=0;
+  canvas.addEventListener('mousedown',e=>{ dragging=true; dragMoved=false; lastX=e.offsetX; lastY=e.offsetY; });
+  window.addEventListener('mouseup',e=>{
+    if(dragging && !dragMoved){
+      const tile=screenToTile(e.offsetX,e.offsetY);
+      if(tile && S.placeMode) tryPlace(tile);
+    }
+    dragging=false; canvas.classList.remove('grabbing');
+  });
+  canvas.addEventListener('mousemove',e=>{
+    if(dragging){
+      const dx=e.offsetX-lastX, dy=e.offsetY-lastY;
+      if(Math.abs(dx)+Math.abs(dy)>3){ dragMoved=true; canvas.classList.add('grabbing'); }
+      R3D.pan(lastX, lastY, e.offsetX, e.offsetY);
+      lastX=e.offsetX; lastY=e.offsetY;
+    } else {
+      S.hover=screenToTile(e.offsetX,e.offsetY);
+    }
+  });
+  canvas.addEventListener('wheel',e=>{
+    e.preventDefault();
+    R3D.zoomAt(e.offsetX, e.offsetY, e.deltaY<0?1.12:0.89);
+  },{passive:false});
+  window.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){ S.placeMode=null; updatePlaceHint(); refreshBuildMenu(); }
+    // ` / ~ toggles developer mode (ignore while typing in the dev panel)
+    if((e.key==='`'||e.key==='~') && e.target.tagName!=='INPUT'){ e.preventDefault(); toggleDev(); }
+  });
+
+  // tabs
+  document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
+    document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+    t.classList.add('active'); S.tab=t.dataset.tab;
+    if(S.tab==='demolish'){ S.placeMode='demolish'; } else if(S.placeMode==='demolish'){ S.placeMode=null; }
+    updatePlaceHint(); refreshBuildMenu();
+  });
+  // speed
+  document.querySelectorAll('.spd').forEach(b=>b.onclick=()=>{
+    document.querySelectorAll('.spd').forEach(x=>x.classList.remove('active'));
+    b.classList.add('active');
+    const sp=+b.dataset.speed;
+    S.paused = sp===0; if(sp>0) S.speed=sp;
+  });
+  // price slider
+  const slider=document.getElementById('price-slider');
+  slider.oninput=()=>{ S.price=+slider.value/100;
+    document.getElementById('price-val').textContent='$'+S.price.toFixed(2); };
+}
+
+/* ----------------------------- SCREENS --------------------------------- */
+function buildCityCards(){
+  const wrap=document.getElementById('city-cards');
+  wrap.innerHTML='';
+  for(const key in CITIES){
+    const c=CITIES[key];
+    const rp=Math.round(rawRenewPct(c)*100);
+    const card=document.createElement('div');
+    card.className='city-card';
+    card.innerHTML=`<h3>${c.name}</h3><div class="sub">${c.sub}</div>
+      <div class="stat"><span>Start renewable</span><b>${rp}%</b></div>
+      <div class="stat"><span>Goal</span><b>${Math.round(c.target*100)}% / Yr ${c.year_target}</b></div>
+      <div class="stat"><span>Elec. rate</span><b>$${c.baseline.toFixed(2)}/kWh</b></div>
+      <div class="stat"><span>Budget</span><b>$${(c.budget/1e6).toFixed(0)}M</b></div>
+      <div class="difficulty">${DIFFICULTY[key]}</div>`;
+    card.onclick=()=>startGame(key);
+    wrap.appendChild(card);
+  }
+}
+function rawRenewPct(c){
+  let tot=0,ren=0;
+  for(const s in c.generation){ tot+=c.generation[s]; if(RENEW_SOURCES.has(s))ren+=c.generation[s]; }
+  return tot>0?ren/tot:0;
+}
+
+function startGame(key){
+  S=newState(key);
+  document.getElementById('select-screen').classList.add('hidden');
+  document.getElementById('game-screen').classList.remove('hidden');
+  document.getElementById('end-overlay').classList.add('hidden');
+  document.getElementById('tb-city').textContent=CITIES[key].name;
+  document.getElementById('price-slider').value=Math.round(S.price*100);
+  document.getElementById('price-val').textContent='$'+S.price.toFixed(2);
+  document.getElementById('price-base').textContent='baseline $'+S.city.baseline.toFixed(2);
+  S.tab='renewable';
+  document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab==='renewable'));
+  resize();
+  R3D.buildWorld(S, GRID);   // build the 3D world (terrain, decorations, buildings)
+  refreshBuildMenu();
+  devSync();                 // reflect this city's defaults into the dev panel
+  log(`Welcome to ${S.city.name}. Goal: reach ${Math.round(S.city.target*100)}% renewable by Year ${S.city.year_target}.`,'good');
+}
+
+function resize(){
+  const wrap=document.getElementById('map-wrap');
+  R3D.resize(wrap.clientWidth, wrap.clientHeight);
+}
+
+/* ============================== DEV PANEL ==============================
+   A self-contained cheat/sandbox overlay. Toggle with the ` (backtick) key
+   or the ⚙ button. All controls drive the same simulation knobs the game
+   uses (S.budget, S.homeRate, S.dcRate, S.morale, S.dev.*), so everything
+   stays consistent with the normal rules.                                */
+let devOpen=false, devBuilt=false;
+const DEV_TOGGLES = [
+  ['noBankrupt',   'No bankruptcy'],
+  ['freeBuild',    'Free builds & policies'],
+  ['freezeMorale', 'Freeze morale'],
+  ['dcFreeze',     'Freeze data-center rate'],
+  ['homeFreeze',   'Freeze housing rate'],
+];
+function buildDevPanel(){
+  if(devBuilt) return;
+  const style=document.createElement('style');
+  style.textContent=`
+  #dev-fab{ position:fixed; left:12px; bottom:12px; z-index:50; width:38px; height:38px;
+    border-radius:9px; border:1px solid #3a4a66; background:#161c28cc; color:#9fb4d6;
+    font-size:18px; cursor:pointer; backdrop-filter:blur(3px); }
+  #dev-fab:hover{ color:#fff; border-color:#5b8fb9; }
+  #dev-panel{ position:fixed; top:60px; right:14px; z-index:51; width:280px; max-height:84vh;
+    overflow-y:auto; background:#0f1420f2; border:1px solid #2b3b58; border-radius:12px;
+    color:#dce4f0; font:12px/1.4 system-ui,sans-serif; padding:12px 14px 16px;
+    box-shadow:0 10px 40px #000a; }
+  #dev-panel.hidden{ display:none; }
+  #dev-panel h3{ margin:0 0 4px; font-size:14px; color:#7fd1ff; letter-spacing:.5px; }
+  #dev-panel .dev-hint{ color:#7388a4; font-size:10.5px; margin-bottom:10px; }
+  #dev-panel .dev-sec{ border-top:1px solid #212b40; padding:9px 0 4px; }
+  #dev-panel .dev-sec:first-of-type{ border-top:0; }
+  #dev-panel label.dev-row{ display:flex; align-items:center; gap:7px; margin:5px 0; cursor:pointer; }
+  #dev-panel .dev-val{ color:#ffd96b; font-weight:700; }
+  #dev-panel .dev-big{ font-size:15px; color:#7CFC9A; font-weight:700; }
+  #dev-panel input[type=range]{ width:100%; margin:3px 0 1px; }
+  #dev-panel .dev-btns{ display:flex; flex-wrap:wrap; gap:5px; margin:4px 0; }
+  #dev-panel button.dev-b{ flex:1; min-width:44px; background:#1c2740; color:#cfe0f5;
+    border:1px solid #34507a; border-radius:6px; padding:5px 6px; cursor:pointer; font-size:11px; }
+  #dev-panel button.dev-b:hover{ background:#284070; }
+  #dev-panel button.dev-b.win{ border-color:#3a7d4a; color:#9cf0b0; }
+  #dev-panel button.dev-b.lose{ border-color:#7d3a3a; color:#f0a0a0; }
+  #dev-panel input.dev-num{ width:74px; background:#0c121e; color:#fff; border:1px solid #34507a;
+    border-radius:5px; padding:4px 6px; }
+  #dev-panel .dev-mini{ color:#90a4c0; font-size:10.5px; }`;
+  document.head.appendChild(style);
+
+  const fab=document.createElement('button');
+  fab.id='dev-fab'; fab.title='Developer mode (`)'; fab.textContent='⚙';
+  fab.onclick=()=>toggleDev();
+  document.body.appendChild(fab);
+
+  const p=document.createElement('div');
+  p.id='dev-panel'; p.className='hidden';
+  p.innerHTML=`
+    <h3>⚙ DEVELOPER MODE</h3>
+    <div class="dev-hint">Sandbox controls · toggle with the <b>\`</b> key</div>
+
+    <div class="dev-sec">
+      <div>Budget: <span id="dev-money" class="dev-big">—</span></div>
+      <div class="dev-btns">
+        <button class="dev-b" data-add="50">+$50M</button>
+        <button class="dev-b" data-add="500">+$500M</button>
+        <button class="dev-b" data-add="5000">+$5B</button>
+      </div>
+      <div class="dev-btns">
+        <input class="dev-num" id="dev-money-input" type="number" placeholder="$M" />
+        <button class="dev-b" id="dev-money-set">Set $M</button>
+      </div>
+    </div>
+
+    <div class="dev-sec" id="dev-toggle-wrap"></div>
+
+    <div class="dev-sec">
+      <label class="dev-row" style="cursor:default">Housing growth <span id="dev-home-val" class="dev-val"></span></label>
+      <input type="range" id="dev-home" min="0" max="0.15" step="0.001" />
+      <label class="dev-row" style="cursor:default">Data-center growth <span id="dev-dc-val" class="dev-val"></span></label>
+      <input type="range" id="dev-dc" min="0" max="0.6" step="0.005" />
+      <div class="dev-mini">Higher = homes / data centers appear (and demand grows) faster.</div>
+      <div class="dev-btns" style="margin-top:6px">
+        <button class="dev-b" id="dev-spawn-home">+ Spawn home</button>
+        <button class="dev-b" id="dev-spawn-dc">+ Spawn data center</button>
+      </div>
+    </div>
+
+    <div class="dev-sec">
+      <label class="dev-row" style="cursor:default">Morale <span id="dev-morale-val" class="dev-val"></span></label>
+      <input type="range" id="dev-morale" min="0" max="100" step="1" />
+      <label class="dev-row" style="cursor:default">Time of day <span id="dev-tod-val" class="dev-val"></span></label>
+      <input type="range" id="dev-tod" min="0" max="100" step="1" />
+    </div>
+
+    <div class="dev-sec">
+      <div class="dev-mini">Sim speed</div>
+      <div class="dev-btns">
+        <button class="dev-b" data-spd="0">‖</button>
+        <button class="dev-b" data-spd="1">1×</button>
+        <button class="dev-b" data-spd="2">2×</button>
+        <button class="dev-b" data-spd="4">4×</button>
+        <button class="dev-b" data-spd="10">10×</button>
+        <button class="dev-b" data-spd="30">30×</button>
+      </div>
+    </div>
+
+    <div class="dev-sec">
+      <div class="dev-btns">
+        <button class="dev-b win" id="dev-win">🎉 Instant win</button>
+        <button class="dev-b lose" id="dev-lose">💀 Instant lose</button>
+      </div>
+    </div>`;
+  document.body.appendChild(p);
+
+  // toggle checkboxes
+  const tw=p.querySelector('#dev-toggle-wrap');
+  for(const [key,label] of DEV_TOGGLES){
+    const row=document.createElement('label'); row.className='dev-row';
+    row.innerHTML=`<input type="checkbox" data-dev="${key}" /> ${label}`;
+    tw.appendChild(row);
+  }
+  // also a nuclear-unlock toggle (maps to S.nuclearUnlocked, not S.dev)
+  const nrow=document.createElement('label'); nrow.className='dev-row';
+  nrow.innerHTML=`<input type="checkbox" id="dev-nuke" /> Unlock nuclear`;
+  tw.appendChild(nrow);
+
+  wireDevPanel(p);
+  devBuilt=true;
+}
+
+function wireDevPanel(p){
+  const need=fn=>{ if(!S){ return false; } fn(); return true; };
+  p.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>need(()=>{ S.budget += (+b.dataset.add)*1e6; }));
+  p.querySelector('#dev-money-set').onclick=()=>need(()=>{
+    const v=parseFloat(document.getElementById('dev-money-input').value);
+    if(!isNaN(v)) S.budget=v*1e6;
+  });
+  p.querySelectorAll('[data-dev]').forEach(cb=>cb.onchange=()=>need(()=>{
+    S.dev[cb.dataset.dev]=cb.checked; refreshBuildMenu();
+  }));
+  p.querySelector('#dev-nuke').onchange=e=>need(()=>{ S.nuclearUnlocked=e.target.checked; refreshBuildMenu(); });
+
+  const home=p.querySelector('#dev-home');
+  home.oninput=()=>need(()=>{
+    S.homeRate=+home.value; S.dev.homeFreeze=true;
+    const cb=p.querySelector('[data-dev="homeFreeze"]'); if(cb) cb.checked=true;
+    document.getElementById('dev-home-val').textContent=(+home.value).toFixed(3);
+  });
+  const dc=p.querySelector('#dev-dc');
+  dc.oninput=()=>need(()=>{
+    S.dcRate=+dc.value; S.dev.dcFreeze=true;
+    const cb=p.querySelector('[data-dev="dcFreeze"]'); if(cb) cb.checked=true;
+    document.getElementById('dev-dc-val').textContent=(+dc.value).toFixed(3);
+  });
+  const mor=p.querySelector('#dev-morale');
+  mor.oninput=()=>need(()=>{ S.morale=+mor.value; document.getElementById('dev-morale-val').textContent=Math.round(mor.value)+'%'; });
+  const tod=p.querySelector('#dev-tod');
+  tod.oninput=()=>need(()=>{
+    const frac=(+tod.value)/100;
+    S.time=(S.year-1)*YEAR_SECONDS + frac*YEAR_SECONDS;
+    document.getElementById('dev-tod-val').textContent=Math.round(frac*100)+'%';
+  });
+
+  p.querySelectorAll('[data-spd]').forEach(b=>b.onclick=()=>need(()=>{
+    const sp=+b.dataset.spd; S.paused=sp===0; if(sp>0) S.speed=sp;
+    // sync the top-bar speed buttons when one matches
+    document.querySelectorAll('.spd').forEach(x=>x.classList.toggle('active',+x.dataset.speed===sp));
+  }));
+  p.querySelector('#dev-spawn-home').onclick=()=>need(devSpawnHome);
+  p.querySelector('#dev-spawn-dc').onclick=()=>need(devSpawnDC);
+  p.querySelector('#dev-win').onclick=()=>need(()=>{ S.won=true; gameOver(true, S.city.win); });
+  p.querySelector('#dev-lose').onclick=()=>need(()=>gameOver(false,'Developer ended the game.'));
+}
+
+// reflect current state into the controls (called on open / new game)
+function devSync(){
+  if(!devBuilt || !S) return;
+  document.getElementById('dev-home').value=S.homeRate;
+  document.getElementById('dev-home-val').textContent=S.homeRate.toFixed(3);
+  document.getElementById('dev-dc').value=S.dcRate;
+  document.getElementById('dev-dc-val').textContent=S.dcRate.toFixed(3);
+  document.getElementById('dev-morale').value=S.morale;
+  document.getElementById('dev-morale-val').textContent=Math.round(S.morale)+'%';
+  const frac=(S.time/YEAR_SECONDS)%1;
+  document.getElementById('dev-tod').value=Math.round(frac*100);
+  document.getElementById('dev-tod-val').textContent=Math.round(frac*100)+'%';
+  document.getElementById('dev-nuke').checked=!!S.nuclearUnlocked;
+  document.querySelectorAll('[data-dev]').forEach(cb=>cb.checked=!!S.dev[cb.dataset.dev]);
+}
+
+// live readouts that the sim keeps changing (don't fight slider drags)
+function devTick(){
+  if(!devOpen || !S) return;
+  document.getElementById('dev-money').textContent=fmtMoney(S.budget);
+  if(document.activeElement!==document.getElementById('dev-tod')){
+    const frac=(S.time/YEAR_SECONDS)%1;
+    document.getElementById('dev-tod').value=Math.round(frac*100);
+    document.getElementById('dev-tod-val').textContent=Math.round(frac*100)+'%';
+  }
+  if(!S.dev.freezeMorale && document.activeElement!==document.getElementById('dev-morale')){
+    document.getElementById('dev-morale').value=S.morale;
+    document.getElementById('dev-morale-val').textContent=Math.round(S.morale)+'%';
+  }
+}
+
+function toggleDev(force){
+  buildDevPanel();
+  devOpen = force!=null ? force : !devOpen;
+  document.getElementById('dev-panel').classList.toggle('hidden', !devOpen);
+  if(devOpen) devSync();
+}
+
+function devSpawnHome(){
+  const spot=findZonedSpot(S,{size:1,tiles:['suburban','urban-medium','urban-dense','grass']},'house');
+  if(!spot){ log('No open tile to spawn a home.','warn'); return; }
+  const kind=(S.tiles[spot.row][spot.col].type==='urban-dense'||Math.random()<0.3)?'apartment':'home';
+  placeBuildingObj(S,spot.col,spot.row,kind,null); S.homeSprites++;
+}
+function devSpawnDC(){
+  const spot=findZonedSpot(S,{size:2,tiles:['industrial','grass','suburban']},'dc');
+  if(!spot){ log('No 2×2 open area to spawn a data center.','warn'); return; }
+  placeBuildingObj(S,spot.col,spot.row,'datacenter',null); S.dcSprites++;
+  log('Developer spawned a data center.','warn');
+}
+
+/* ----------------------------- MAIN LOOP ------------------------------- */
+let lastT=0;
+function loop(ts){
+  const dt=Math.min(0.05,(ts-lastT)/1000)||0; lastT=ts;
+  if(S && !document.getElementById('game-screen').classList.contains('hidden')){
+    update(dt);
+    render(dt);
+    renderMini();
+    updateHUD();
+    devTick();
+  }
+  requestAnimationFrame(loop);
+}
+
+/* ----------------------------- BOOT ------------------------------------ */
+window.addEventListener('DOMContentLoaded',()=>{
+  canvas=document.getElementById('map');
+  mini=document.getElementById('minimap'); mctx=mini.getContext('2d');
+  R3D.init(canvas, document.getElementById('map-tint'));
+  buildCityCards();
+  setupInput();
+  buildDevPanel();
+  window.addEventListener('resize',()=>{ if(S) resize(); });
+  document.getElementById('end-btn').onclick=()=>{
+    document.getElementById('game-screen').classList.add('hidden');
+    document.getElementById('end-overlay').classList.add('hidden');
+    document.getElementById('select-screen').classList.remove('hidden');
+    S=null;
+  };
+  requestAnimationFrame(loop);
+  // debug/screenshot hooks: ?city=reno&t=4 jumps straight into a game
+  const q=new URLSearchParams(location.search);
+  if(q.get('px')) R3D.setPixelScale(+q.get('px'));   // ?px=3 = chunkier pixels
+  if(q.get('city') && CITIES[q.get('city')]){
+    startGame(q.get('city'));
+    if(q.get('t')) S.time=+q.get('t')||0;
+    if(q.has('pause')) S.paused=true;
+    if(q.get('zoom')){
+      const wrap=document.getElementById('map-wrap');
+      R3D.zoomAt(wrap.clientWidth/2, wrap.clientHeight/2, +q.get('zoom')||1);
+    }
+  }
+  if(q.has('dev')) toggleDev(true);
+});

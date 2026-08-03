@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Reno Power Builder</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<!-- ================= CITY SELECT SCREEN ================= -->
+<div id="select-screen" class="screen">
+  <div class="select-inner">
+    <h1 class="title">⚡ RENO POWER BUILDER</h1>
+    <p class="tagline">Run a real city's power grid. Balance supply, demand, money, and the sky above.</p>
+    <div id="city-cards" class="city-cards"></div>
+    <p class="credit">Congressional App Challenge 2026 &middot; NV-02</p>
+  </div>
+</div>
+
+<!-- ================= GAME SCREEN ================= -->
+<div id="game-screen" class="screen hidden">
+
+  <!-- Top bar -->
+  <header id="topbar">
+    <div class="tb-left">
+      <span class="tb-logo">⚡ RENO POWER BUILDER</span>
+      <span id="tb-city" class="tb-city">Reno, NV</span>
+    </div>
+    <div class="tb-right">
+      <div class="tb-stat"><label>Year</label><span id="hud-year">1</span></div>
+      <div class="tb-stat"><label>Budget</label><span id="hud-budget">$50M</span></div>
+      <div class="tb-stat morale">
+        <label>Morale</label>
+        <div class="bar"><div id="hud-morale-fill" class="bar-fill morale-fill"></div></div>
+        <span id="hud-morale-num">70%</span>
+      </div>
+      <div class="tb-speed">
+        <button data-speed="0" class="spd">⏸</button>
+        <button data-speed="1" class="spd active">▶</button>
+        <button data-speed="2" class="spd">2×</button>
+        <button data-speed="4" class="spd">4×</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Sidebar -->
+  <aside id="sidebar">
+    <div class="side-block">
+      <div class="side-label">Sky / Renewable</div>
+      <canvas id="minimap" width="180" height="120"></canvas>
+    </div>
+
+    <div class="side-block">
+      <div class="metric">
+        <span class="m-label">Renewable</span>
+        <div class="bar"><div id="hud-renew-fill" class="bar-fill renew-fill"></div></div>
+        <span id="hud-renew-num" class="m-val">39%</span>
+      </div>
+      <div class="metric small">
+        <span class="m-label">Target</span>
+        <span id="hud-target" class="m-val">85% by Yr 15</span>
+      </div>
+      <div class="metric" id="hud-battery-wrap" style="display:none">
+        <span class="m-label">🔋 Battery</span>
+        <div class="bar"><div id="hud-battery-fill" class="bar-fill battery-fill"></div></div>
+        <span id="hud-battery-num" class="m-val">0%</span>
+      </div>
+    </div>
+
+    <div class="side-block">
+      <div class="kv"><span>Supply</span><b id="hud-supply">0</b></div>
+      <div class="kv"><span>Demand</span><b id="hud-demand">0</b></div>
+      <div class="kv margin"><span>Margin</span><b id="hud-margin">+0</b></div>
+      <div class="kv"><span>CO₂ / yr</span><b id="hud-co2">0</b></div>
+    </div>
+
+    <div id="blackout-warn" class="blackout-warn hidden">⚠ BLACKOUTS</div>
+  </aside>
+
+  <!-- Map -->
+  <main id="map-wrap">
+    <canvas id="map"></canvas>
+    <div id="map-tint"></div>
+    <div id="place-hint" class="place-hint hidden"></div>
+    <div id="event-log" class="event-log"></div>
+  </main>
+
+  <!-- Bottom build menu -->
+  <footer id="buildbar">
+    <div class="tabs">
+      <button class="tab active" data-tab="renewable">🌱 Renewable</button>
+      <button class="tab" data-tab="fossil">⛽ Fossil</button>
+      <button class="tab" data-tab="policies">📋 Policies</button>
+      <button class="tab" data-tab="demolish">💥 Demolish</button>
+    </div>
+    <div class="build-content">
+      <div id="build-items" class="build-items"></div>
+      <div class="price-control">
+        <label>Electricity price <b id="price-val">$0.12</b>/kWh</label>
+        <input type="range" id="price-slider" min="5" max="35" value="12" step="1" />
+        <div class="price-base" id="price-base">baseline $0.12</div>
+      </div>
+    </div>
+  </footer>
+</div>
+
+<!-- ================= END OVERLAY ================= -->
+<div id="end-overlay" class="screen overlay hidden">
+  <div class="end-box">
+    <h2 id="end-title">Game Over</h2>
+    <p id="end-msg"></p>
+    <button id="end-btn" class="big-btn">Back to City Select</button>
+  </div>
+</div>
+
+<script src="lib/three.min.js"></script>
+<script src="tiles_data.js"></script>
+<script src="renderer3d.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
