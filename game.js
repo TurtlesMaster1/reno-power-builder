@@ -1046,6 +1046,7 @@ function renderPolicies(wrap){
     const passed=S.policies.has(pol.id);
     const card=document.createElement('div');
     card.className='build-card policy-card';
+    card.title=`${pol.name}\n\n${pol.desc}`;   // full text — the card clamps it to 2 lines
     const ann = pol.id==='carbon'?`+${fmtMoney(10e6)}/yr`:(pol.annual?`−${fmtMoney(Math.abs(pol.annual))}/yr`:'one-time');
     const eff = [];
     if(pol.demand) eff.push(`${pol.demand>0?'+':''}${Math.round(pol.demand*100)}% demand`);
@@ -1179,6 +1180,8 @@ function resize(){
    uses (S.budget, S.homeRate, S.dcRate, S.morale, S.dev.*), so everything
    stays consistent with the normal rules.                                */
 let devOpen=false, devBuilt=false;
+// the sandbox gear is opt-in: ?dev in the URL. The ` shortcut works regardless.
+const DEV_VISIBLE = new URLSearchParams(location.search).has('dev');
 const DEV_TOGGLES = [
   ['noBankrupt',   'No bankruptcy'],
   ['freeBuild',    'Free builds & policies'],
@@ -1218,10 +1221,16 @@ function buildDevPanel(){
   #dev-panel .dev-mini{ color:#90a4c0; font-size:10.5px; }`;
   document.head.appendChild(style);
 
-  const fab=document.createElement('button');
-  fab.id='dev-fab'; fab.title='Developer mode (`)'; fab.textContent='⚙';
-  fab.onclick=()=>toggleDev();
-  document.body.appendChild(fab);
+  // The gear is only mounted when the sandbox is explicitly requested (?dev in
+  // the URL). Without it the panel still exists and the ` shortcut still opens
+  // it — it just isn't advertised, so a first-time player never sees a button
+  // labelled "Instant win" sitting on top of the game.
+  if(DEV_VISIBLE){
+    const fab=document.createElement('button');
+    fab.id='dev-fab'; fab.title='Developer mode (`)'; fab.textContent='⚙';
+    fab.onclick=()=>toggleDev();
+    document.body.appendChild(fab);
+  }
 
   const p=document.createElement('div');
   p.id='dev-panel'; p.className='hidden';
