@@ -1808,7 +1808,7 @@ window.addEventListener('DOMContentLoaded',()=>{
   if(q.get('city') && CITIES[q.get('city')]){
     startGame(q.get('city'));
     if(q.get('t')) S.time=+q.get('t')||0;
-    if(q.has('pause')) S.paused=true;
+    if(q.has('pause')){ S.paused=true; syncSpeedButtons(0); }
     if(q.get('zoom')){
       const wrap=document.getElementById('map-wrap');
       R3D.zoomAt(wrap.clientWidth/2, wrap.clientHeight/2, +q.get('zoom')||1);
