@@ -39,14 +39,20 @@
   --red:#f2555a;
   --blue:#5aa9e6;
 
-  --font:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
-  --mono:ui-monospace,"SF Mono","Cascadia Mono","Roboto Mono",Menlo,Consolas,monospace;
+  /* The world is rendered at half resolution and upscaled nearest-neighbour,
+     so the interface is drawn to match: a pixel typeface for the chrome, hard
+     square corners, 1px hairlines and stepped shadows instead of blurs. Nothing
+     here is anti-aliased into a smooth curve, because nothing in the map is. */
+  --font:"Silkscreen","Press Start 2P",ui-monospace,"Cascadia Mono","Consolas",monospace;
+  --mono:ui-monospace,"Cascadia Mono","Roboto Mono",Menlo,Consolas,monospace;
 
-  --r-sm:4px;
-  --r-md:7px;
-  --r-lg:12px;
+  /* square, not rounded — kept as variables so the whole UI can be un-pixeled
+     by changing three numbers if it ever needs to be */
+  --r-sm:0px;
+  --r-md:0px;
+  --r-lg:0px;
 
-  --buildbar-h:228px;
+  --buildbar-h:248px;
   --sidebar-w:212px;
   --topbar-h:56px;
 }
@@ -56,9 +62,16 @@ body{
   font-family:var(--font);
   background:var(--bg); color:var(--text);
   overflow:hidden; user-select:none;
-  -webkit-font-smoothing:antialiased;
-  font-size:14px; line-height:1.45;
+  /* no font smoothing: a pixel typeface must land on whole pixels or it turns
+     into grey mush at these sizes */
+  -webkit-font-smoothing:none;
+  -moz-osx-font-smoothing:grayscale;
+  font-smooth:never;
+  font-size:12px; line-height:1.5;
+  image-rendering:pixelated;
 }
+/* stepped 'shadow': a hard offset block, the way a sprite would be shaded */
+.px-shadow{ box-shadow:3px 3px 0 rgba(0,0,0,.45); }
 .screen{ position:fixed; inset:0; }
 .hidden{ display:none !important; }
 
@@ -84,9 +97,11 @@ body{
 /* ---------- City select ------------------------------------------------ */
 #select-screen{
   display:flex; justify-content:center;
+  /* a coarse checker instead of a soft glow — the gradient was the least
+     pixel-art thing on the screen */
   background:
-    radial-gradient(120% 80% at 50% -10%, rgba(240,180,41,.07), transparent 60%),
-    radial-gradient(90% 70% at 50% 110%, rgba(90,169,230,.05), transparent 60%),
+    repeating-conic-gradient(rgba(255,255,255,.014) 0% 25%, transparent 0% 50%)
+      50% / 16px 16px,
     var(--bg);
   overflow:auto;
 }
@@ -113,11 +128,13 @@ body{
 
 .city-card{
   background:var(--panel);
-  border:1px solid var(--line);
+  border:2px solid var(--line);
   border-radius:var(--r-lg);
-  padding:17px 18px 15px;
+  padding:16px 16px 14px;
   cursor:pointer; text-align:left; position:relative; overflow:hidden;
-  transition:border-color .16s, background .16s, transform .16s;
+  box-shadow:4px 4px 0 rgba(0,0,0,.5);
+  /* stepped, not eased: motion in a pixel UI should snap */
+  transition:border-color .1s steps(2), background .1s steps(2), transform .1s steps(2);
 }
 /* a hairline of accent along the top edge, revealed on hover — cheaper and
    calmer than lifting the whole card with a shadow */
@@ -126,7 +143,7 @@ body{
   background:linear-gradient(90deg,transparent,var(--amber),transparent);
   opacity:0; transition:opacity .16s;
 }
-.city-card:hover{ border-color:var(--line-strong); background:var(--panel-2); transform:translateY(-2px); }
+.city-card:hover{ border-color:var(--amber); background:var(--panel-2); transform:translate(-2px,-2px); box-shadow:6px 6px 0 rgba(0,0,0,.5); }
 .city-card:hover::before{ opacity:.7; }
 .city-card h3{ font-size:17px; font-weight:650; letter-spacing:-.01em; margin-bottom:3px; }
 .city-card .sub{ color:var(--text-3); font-size:12px; margin-bottom:14px; min-height:30px; }
@@ -146,7 +163,8 @@ body{
 .resume-card .difficulty{ color:var(--green); }
 .resume-tag{
   position:absolute; top:16px; right:18px; color:var(--green);
-  background:rgba(62,207,142,.12); padding:3px 8px; border-radius:20px;
+  background:rgba(62,207,142,.12); padding:3px 7px; border-radius:0;
+  border:1px solid rgba(62,207,142,.3);
 }
 /* sandbox reads as a tool, not a sixth city to beat */
 .sandbox-card{ border-style:dashed; border-color:var(--line-strong); }
@@ -201,11 +219,12 @@ body{
 
 .tb-speed{ display:flex; gap:3px; margin-left:8px; padding-left:14px; border-left:1px solid var(--line); }
 .spd{
-  background:transparent; border:1px solid var(--line); color:var(--text-2);
+  background:var(--panel-2); border:2px solid var(--line); color:var(--text-2);
   width:32px; height:28px; border-radius:var(--r-sm); cursor:pointer;
   font-family:var(--mono); font-size:11px; font-weight:600;
-  display:grid; place-items:center; transition:.12s;
+  display:grid; place-items:center; transition:.08s steps(2);
 }
+.spd:active, .pass-btn:active, .big-btn:active{ transform:translate(1px,1px); }
 .spd:hover{ color:var(--text); border-color:var(--line-strong); background:var(--panel-2); }
 .spd.active{ background:var(--amber); color:#1a1300; border-color:var(--amber); }
 .spd .ico{ width:12px; height:12px; fill:currentColor; }
@@ -215,11 +234,11 @@ body{
   grid-area:side; background:var(--panel); border-right:1px solid var(--line);
   padding:14px; display:flex; flex-direction:column; gap:12px; overflow:auto;
 }
-.side-block{ background:var(--panel-2); border:1px solid var(--line); border-radius:var(--r-md); padding:12px; }
+.side-block{ background:var(--panel-2); border:2px solid var(--line); border-radius:var(--r-md); padding:11px; }
 .side-label{ margin-bottom:9px; }
 #minimap{
   width:100%; height:auto; border-radius:var(--r-sm); display:block;
-  background:var(--bg); border:1px solid var(--line);
+  background:var(--bg); border:2px solid var(--line);
   image-rendering:pixelated;
 }
 
@@ -234,11 +253,21 @@ body{
 .metric.target .m-val{ display:block; margin-left:0; font-size:12px; color:var(--text-2); }
 .m-val{ font-size:12px; font-weight:600; margin-left:auto; }
 
-/* Bars are a solid fill whose COLOUR carries the state. The old version put a
-   red-amber-green gradient inside the fill, so a nearly-empty bar still ended
-   in green and read as healthy at a glance. */
-.bar{ flex:1; height:5px; background:rgba(255,255,255,.07); border-radius:3px; overflow:hidden; min-width:36px; }
-.bar-fill{ height:100%; width:0%; border-radius:3px; transition:width .35s ease, background-color .35s; }
+/* Meters read as discrete cells rather than a continuous bar: a smooth fill is
+   the least pixel-art thing an interface can do, and a segmented one is easier
+   to read at a glance anyway. The notches are a repeating hard-stop gradient
+   masked over the fill, so there is still only one element to animate.
+   The fill COLOUR carries the state — the old version put a red-amber-green
+   gradient INSIDE the fill, so a nearly-empty bar still ended in green and
+   looked healthy. */
+.bar{ flex:1; height:8px; background:rgba(255,255,255,.06);
+  border:1px solid rgba(255,255,255,.09); overflow:hidden; min-width:36px; }
+.bar-fill{ height:100%; width:0%; transition:width .25s steps(6); position:relative; }
+.bar-fill::after{
+  content:""; position:absolute; inset:0;
+  background:repeating-linear-gradient(90deg,
+    transparent 0 3px, rgba(0,0,0,.55) 3px 4px);
+}
 .renew-fill{ background:var(--green); }
 .morale-fill{ background:var(--green); }
 .battery-fill{ background:var(--blue); }
@@ -271,9 +300,8 @@ body{
 
 .place-hint{
   position:absolute; top:14px; left:50%; transform:translateX(-50%);
-  background:rgba(12,14,17,.9); border:1px solid var(--line-strong);
-  backdrop-filter:blur(8px); color:var(--text);
-  padding:7px 15px; border-radius:20px; font-size:12px;
+  background:var(--panel); border:2px solid var(--line-strong); color:var(--text);
+  padding:7px 14px; border-radius:0; font-size:12px;
   pointer-events:none; z-index:5; white-space:nowrap;
 }
 
@@ -282,8 +310,7 @@ body{
   flex-direction:column; gap:6px; pointer-events:none; z-index:4;
 }
 .log-item{
-  background:rgba(12,14,17,.88); backdrop-filter:blur(8px);
-  border:1px solid var(--line); border-left:2px solid var(--text-3);
+  background:var(--panel); border:2px solid var(--line); border-left:4px solid var(--text-3);
   border-radius:var(--r-sm); padding:9px 11px;
   font-size:11.5px; line-height:1.5; color:var(--text-2);
   animation:slideIn .28s cubic-bezier(.2,.8,.3,1);
@@ -311,7 +338,7 @@ body{
 .tab.active{ color:var(--text); }
 .tab.active::after{
   content:""; position:absolute; left:14px; right:14px; bottom:-1px;
-  height:2px; background:var(--amber); border-radius:2px 2px 0 0;
+  height:3px; background:var(--amber); border-radius:0;
 }
 .tab:focus-visible{ outline:2px solid var(--amber); outline-offset:-3px; border-radius:var(--r-sm); }
 
@@ -324,18 +351,19 @@ body{
   scrollbar-color:var(--line-strong) transparent;
 }
 .build-items::-webkit-scrollbar{ height:7px; }
-.build-items::-webkit-scrollbar-thumb{ background:var(--line-strong); border-radius:4px; }
+.build-items::-webkit-scrollbar-thumb{ background:var(--text-3); border:2px solid var(--panel); }
 .build-items::-webkit-scrollbar-track{ background:transparent; }
 
 .build-card{
   width:158px; flex:none; background:var(--panel-2);
-  border:1px solid var(--line); border-radius:var(--r-md);
-  padding:11px 12px; cursor:pointer; display:flex; flex-direction:column; gap:2px;
+  border:2px solid var(--line); border-radius:var(--r-md);
+  padding:10px 11px; cursor:pointer; display:flex; flex-direction:column; gap:2px;
   text-align:left; color:inherit; font:inherit;
-  transition:border-color .14s, background .14s;
+  box-shadow:3px 3px 0 rgba(0,0,0,.4);
+  transition:border-color .1s steps(2), background .1s steps(2);
   position:relative;
 }
-.build-card:hover{ border-color:var(--line-strong); background:var(--raised); }
+.build-card:hover{ border-color:var(--amber); background:var(--raised); }
 .build-card.selected{ border-color:var(--amber); background:var(--amber-dim); }
 .build-card.disabled{ opacity:.4; }
 .build-card:focus-visible{ outline:2px solid var(--amber); outline-offset:2px; }
@@ -344,7 +372,7 @@ body{
 .bc-swatch{ width:3px; height:13px; border-radius:2px; flex:none; }
 .bc-name{ font-size:12.5px; font-weight:600; letter-spacing:-.005em; }
 .bc-lock{ margin-left:auto; font-size:9px; letter-spacing:.08em; text-transform:uppercase;
-  color:var(--text-3); border:1px solid var(--line); padding:1px 6px; border-radius:20px; }
+  color:var(--text-3); border:1px solid var(--line); padding:1px 5px; border-radius:0; }
 .bc-cost{ font-size:14px; color:var(--amber); font-weight:600; margin-bottom:3px; }
 .bc-line{ font-size:10.5px; color:var(--text-3); line-height:1.5; }
 .bc-eff{ color:var(--text-2); }
@@ -357,16 +385,17 @@ body{
   display:-webkit-box; -webkit-line-clamp:2; line-clamp:2;
   -webkit-box-orient:vertical; overflow:hidden;
 }
-.policy-tag{ margin-left:auto; padding:2px 7px; border-radius:20px; font-size:9px; }
+.policy-tag{ margin-left:auto; padding:2px 6px; border-radius:0; font-size:9px; }
 .tag-green{ background:rgba(62,207,142,.13); color:var(--green); }
 .tag-red{ background:rgba(242,85,90,.13); color:var(--red); }
 .tag-yellow{ background:rgba(240,180,41,.13); color:var(--amber); }
 
 .pass-btn{
-  margin-top:auto; background:transparent; color:var(--text);
-  border:1px solid var(--line-strong); border-radius:var(--r-sm);
+  margin-top:auto; background:var(--panel); color:var(--text);
+  border:2px solid var(--line-strong); border-radius:var(--r-sm);
   padding:6px; font-family:inherit; font-weight:600; cursor:pointer; font-size:11.5px;
-  transition:.14s;
+  box-shadow:2px 2px 0 rgba(0,0,0,.4);
+  transition:.08s steps(2);
 }
 .pass-btn:hover:not(:disabled){ background:var(--amber); color:#1a1300; border-color:var(--amber); }
 .pass-btn:disabled{ color:var(--text-3); border-color:var(--line); cursor:default; }
@@ -386,26 +415,28 @@ body{
 .price-base{ font-size:10.5px; color:var(--text-3); }
 
 /* a slider that matches the rest of the panel rather than the OS default */
-#price-slider{ -webkit-appearance:none; appearance:none; width:100%; height:3px;
-  background:rgba(255,255,255,.12); border-radius:2px; outline:none; cursor:pointer; }
+#price-slider{ -webkit-appearance:none; appearance:none; width:100%; height:6px;
+  background:rgba(255,255,255,.10); border:1px solid rgba(255,255,255,.10);
+  border-radius:0; outline:none; cursor:pointer; }
+/* a square handle on a square track — no circles anywhere in the UI */
 #price-slider::-webkit-slider-thumb{
-  -webkit-appearance:none; appearance:none; width:14px; height:14px; border-radius:50%;
-  background:var(--amber); border:2px solid var(--panel-2); cursor:pointer;
-  box-shadow:0 0 0 1px var(--amber);
+  -webkit-appearance:none; appearance:none; width:12px; height:16px; border-radius:0;
+  background:var(--amber); border:2px solid #1a1300; cursor:pointer;
 }
 #price-slider::-moz-range-thumb{
-  width:12px; height:12px; border-radius:50%; background:var(--amber);
-  border:2px solid var(--panel-2); cursor:pointer; box-shadow:0 0 0 1px var(--amber);
+  width:12px; height:16px; border-radius:0; background:var(--amber);
+  border:2px solid #1a1300; cursor:pointer;
 }
 #price-slider:focus-visible{ outline:2px solid var(--amber); outline-offset:4px; }
 
 /* ---------- End overlay ---------- */
 .overlay{
   display:flex; align-items:center; justify-content:center;
-  background:rgba(6,7,9,.8); backdrop-filter:blur(6px); z-index:50;
+  background:rgba(6,7,9,.86); z-index:50;
 }
 .end-box{
-  background:var(--panel); border:1px solid var(--line); border-radius:var(--r-lg);
+  background:var(--panel); border:2px solid var(--line-strong); border-radius:var(--r-lg);
+  box-shadow:6px 6px 0 rgba(0,0,0,.5);
   padding:40px 44px; text-align:center; max-width:520px;
 }
 .end-box h2{ font-size:27px; font-weight:650; letter-spacing:-.02em; margin-bottom:14px; }
@@ -413,9 +444,10 @@ body{
 .end-box h2.lose{ color:var(--red); }
 .end-box p{ color:var(--text-2); line-height:1.65; margin-bottom:28px; font-size:14px; }
 .big-btn{
-  background:var(--amber); color:#1a1300; border:0; border-radius:var(--r-md);
-  padding:11px 24px; font-family:inherit; font-size:13.5px; font-weight:600; cursor:pointer;
-  transition:filter .14s;
+  background:var(--amber); color:#1a1300; border:2px solid #6b4f0a; border-radius:var(--r-md);
+  padding:11px 24px; font-family:inherit; font-size:13px; font-weight:600; cursor:pointer;
+  box-shadow:4px 4px 0 rgba(0,0,0,.5);
+  transition:filter .08s steps(2);
 }
 .big-btn:hover{ filter:brightness(1.08); }
 
@@ -427,14 +459,14 @@ body{
    A fixed three-zone layout, so shrinking means tightening the chrome rather
    than reflowing. Checked at 1280x720 (a common projector) and 1024x768. */
 @media (max-width:1300px){
-  :root{ --sidebar-w:194px; --buildbar-h:228px; }
+  :root{ --sidebar-w:194px; --buildbar-h:248px; }
   .tb-stat{ padding:0 11px; }
   .tb-stat span{ font-size:16px; }
   .price-control{ width:194px; }
   .event-log{ width:280px; }
 }
 @media (max-width:1100px){
-  :root{ --sidebar-w:172px; --buildbar-h:224px; }
+  :root{ --sidebar-w:172px; --buildbar-h:244px; }
   .tb-logo span{ display:none; }          /* keep the bolt, drop the wordmark */
   .tb-city{ border-left:0; padding-left:0; }
   .tb-stat{ padding:0 8px; }
@@ -448,7 +480,7 @@ body{
   .event-log{ width:250px; font-size:11px; }
 }
 @media (max-height:700px){
-  :root{ --buildbar-h:214px; --topbar-h:50px; }
+  :root{ --buildbar-h:232px; --topbar-h:50px; }
   .side-block{ padding:10px; }
   .metric{ margin-bottom:7px; }
 }

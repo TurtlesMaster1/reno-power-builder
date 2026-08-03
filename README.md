@@ -143,6 +143,14 @@ readable frontage; and density is decided by position, so apartments concentrate
 middle and detached houses hold the fringe. When the fringe runs out of land the core
 redevelops upward rather than growth simply stalling.
 
+The street grid is a lattice of tiles nothing may be built on, so the gaps *are* the
+road network — drawn as sidewalk, carriageway and centre lines, with junctions paved
+corner to corner. Buildings turn to face whichever neighbouring tile is carriageway.
+What gets built comes from a single 0–1 "intensity" (how central, how built-up, how the
+land was zoned), so the mix shifts continuously from office towers downtown through
+flats and townhouses to detached houses at the edge, with corner shops on corner plots
+and a school or tower arriving every so often as a landmark.
+
 Data centers are 3×3 and deliberately low — real hyperscale sites are single-storey sheds
 covering tens of acres, with their own substation yard, not office towers.
 
@@ -158,7 +166,7 @@ onto a real 3D box.
 ## Project structure
 
 ```
-index.html          markup + HUD skeleton
+index.html          markup + HUD skeleton (script tags carry ?v= — bump on release)
 style.css           layout, theme, responsive rules
 game.js             simulation, economy, city data, hand-authored maps, UI, input
 renderer3d.js       Three.js renderer: terrain, procedural buildings, day/night, weather
