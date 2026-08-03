@@ -817,6 +817,7 @@ function yearEnd(){
     S.dcRate = Math.max(0, r);
   }
   S.blackoutYear = 0;
+  saveGame();                  // autosave at every year boundary
   log(`Growth outlook — housing ${(S.homeRate>=0?'+':'')}${(S.homeRate*100).toFixed(1)}%/yr, data centers +${(S.dcRate*100).toFixed(1)}%/yr.`);
 
   // economics — the GDD's "revenue = units sold x price", rescaled so the money
@@ -876,6 +877,7 @@ function updateMorale(){
 
 function gameOver(win, msg){
   S.over=true; S.paused=true;
+  clearSave();                 // a finished campaign should not be resumable
   const box=document.getElementById('end-overlay');
   const title=document.getElementById('end-title');
   title.textContent = win?'🎉 You Win!':'Game Over';
@@ -951,6 +953,85 @@ function tryDemolish(tile){
   refreshBuildMenu();
 }
 
+/* ============================== SAVE / LOAD =============================
+   A campaign runs 12-20 in-game years, so losing it to a closed tab or an
+   accidental refresh was a real cost. The save is a compact descriptor rather
+   than a dump of the state object: S.tiles and S.buildings share references
+   (tile.building points at the same object the buildings array holds), so a
+   naive JSON round-trip would duplicate every building and silently desync the
+   map from the simulation. Instead we record what was built and replay it onto
+   a freshly generated map. The per-city calibration constants newState()
+   derives (demandScale, revenueBase, demandStart) depend only on the city's
+   generation table, not on where plants happened to land, so rebuilding is
+   safe.                                                                    */
+const SAVE_KEY = 'rpb.save.v1';
+
+function serializeState(s){
+  return {
+    v:1, city:s.city.key, savedAt:Date.now(),
+    time:s.time, year:s.year, speed:s.speed,
+    budget:s.budget, morale:s.morale, price:s.price,
+    fuelMult:s.fuelMult, demandMult:s.demandMult,
+    homesNow:s.homesNow, dcsNow:s.dcsNow, homeRate:s.homeRate, dcRate:s.dcRate,
+    homeSprites:s.homeSprites, dcSprites:s.dcSprites,
+    batterySoC:s.batterySoC, blackoutYear:s.blackoutYear,
+    bankruptYears:s.bankruptYears,
+    peakShave:s.peakShave, moraleBuffer:s.moraleBuffer,
+    nuclearUnlocked:s.nuclearUnlocked, coalBanned:s.coalBanned,
+    policies:[...s.policies],
+    offmap:{ gen:s.offmap.gen, renewGen:s.offmap.renewGen, co2:s.offmap.co2 },
+    buildings:s.buildings.map(b=>({
+      col:b.col, row:b.row, kind:b.kind, plant:b.plant, cap:b.cap,
+      rooftop:!!b.rooftop })),
+  };
+}
+
+function saveGame(){
+  if(!S || S.over) return;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(serializeState(S))); }
+  catch(e){ /* private mode / quota — saving is best-effort */ }
+}
+function readSave(){
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if(!raw) return null;
+    const d = JSON.parse(raw);
+    return (d && d.v===1 && CITIES[d.city]) ? d : null;
+  } catch(e){ return null; }
+}
+function clearSave(){ try { localStorage.removeItem(SAVE_KEY); } catch(e){} }
+
+function restoreState(d){
+  const s = newState(d.city);          // fresh map + per-city calibration
+  // clear everything newState generated, then replay the save
+  for(const b of s.buildings){
+    for(let dr=0;dr<b.size;dr++)for(let dc=0;dc<b.size;dc++){
+      const t=s.tiles[b.row+dr]&&s.tiles[b.row+dr][b.col+dc];
+      if(t){ t.occupied=false; t.bgroup=null; t.building=null; }
+    }
+  }
+  s.buildings = [];
+  s.offmap = { gen:d.offmap.gen, renewGen:d.offmap.renewGen, co2:d.offmap.co2 };
+  for(const sb of d.buildings){
+    const t = s.tiles[sb.row] && s.tiles[sb.row][sb.col];
+    if(!t) continue;                                   // map changed — skip
+    const b = placeBuildingObj(s, sb.col, sb.row, sb.kind, sb.plant, sb.cap);
+    b.rooftop = sb.rooftop; b.scale = 1;
+  }
+  const scalars = ['time','year','speed','budget','morale','price','fuelMult','demandMult',
+    'homesNow','dcsNow','homeRate','dcRate','homeSprites','dcSprites','batterySoC',
+    'blackoutYear','bankruptYears','peakShave','moraleBuffer','nuclearUnlocked','coalBanned'];
+  for(const k of scalars) if(d[k]!==undefined) s[k]=d[k];
+  s.policies = new Set(d.policies||[]);
+  recomputePolicyAnnual(s);
+  // demand must be rebuilt BEFORE generation: battery dispatch is defined as the
+  // shortfall demand leaves, so recalcGeneration against a stale demand of 0
+  // would restore the grid with its storage idle and the supply readout wrong.
+  s.demand = currentDemand(s).d;
+  recalcGeneration(s);
+  return s;
+}
+
 function passPolicy(pol){
   if(S.policies.has(pol.id)) return;
   if(S.budget < pol.cost && !S.dev.freeBuild){ log(`Not enough budget for ${pol.name}.`,'bad'); return; }
@@ -966,15 +1047,16 @@ function passPolicy(pol){
   log(`Policy passed: ${pol.name}.`, pol.tag==='red'?'warn':'good');
   refreshBuildMenu();
 }
-function recomputePolicyAnnual(){
+function recomputePolicyAnnual(s){
+  s = s || S;
   let a=0;
-  for(const id of S.policies){
+  for(const id of s.policies){
     const p=POLICIES.find(x=>x.id===id);
     if(!p) continue;
     if(p.id==='carbon') a += 10e6;        // revenue
     else a -= Math.abs(p.annual);          // ongoing cost / subsidy
   }
-  S.policyAnnual=a;
+  s.policyAnnual=a;
 }
 
 /* ----------------------------- RENDER (3D) ------------------------------
@@ -1208,11 +1290,13 @@ function setupInput(){
      which browsers throttle but do not always stop; leaving the tab could let
      years tick by (and the city black out) while the player was away. */
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden && S && !S.over && !S.paused){ S.paused=true; autoPaused=true;
-      syncSpeedButtons(0); log('Paused — tab lost focus.','warn'); }
-    else if(!document.hidden && autoPaused){ autoPaused=false; S.paused=false;
-      syncSpeedButtons(S.speed); }
+    if(document.hidden){
+      saveGame();
+      if(S && !S.over && !S.paused){ S.paused=true; autoPaused=true;
+        syncSpeedButtons(0); log('Paused — tab lost focus.','warn'); }
+    } else if(autoPaused){ autoPaused=false; S.paused=false; syncSpeedButtons(S.speed); }
   });
+  window.addEventListener('pagehide', saveGame);   // covers refresh and tab close
 
   // tabs
   document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
@@ -1233,11 +1317,34 @@ function setupInput(){
 function buildCityCards(){
   const wrap=document.getElementById('city-cards');
   wrap.innerHTML='';
+  // resume card first, when there is a campaign in progress
+  const save=readSave();
+  if(save){
+    const c=CITIES[save.city];
+    const card=document.createElement('div');
+    card.className='city-card resume-card';
+    card.tabIndex=0;
+    card.innerHTML=`<div class="resume-tag">In progress</div>
+      <h3>Continue</h3><div class="sub">${c.name}</div>
+      <div class="stat"><span>Year</span><b>${save.year} of ${c.year_target}</b></div>
+      <div class="stat"><span>Budget</span><b>$${(save.budget/1e6).toFixed(0)}M</b></div>
+      <div class="stat"><span>Morale</span><b>${Math.round(save.morale)}%</b></div>
+      <div class="stat"><span>Saved</span><b>${timeAgo(save.savedAt)}</b></div>
+      <div class="difficulty">▶ Resume this campaign</div>`;
+    const go=()=>resumeGame(save);
+    card.onclick=go;
+    card.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); go(); } };
+    wrap.appendChild(card);
+  }
   for(const key in CITIES){
     const c=CITIES[key];
     const rp=Math.round(rawRenewPct(c)*100);
     const card=document.createElement('div');
     card.className='city-card';
+    card.tabIndex=0;
+    card.setAttribute('role','button');
+    card.setAttribute('aria-label',
+      `Play ${c.name}. Starts at ${rp}% renewable, goal ${Math.round(c.target*100)}% by year ${c.year_target}.`);
     card.innerHTML=`<h3>${c.name}</h3><div class="sub">${c.sub}</div>
       <div class="stat"><span>Start renewable</span><b>${rp}%</b></div>
       <div class="stat"><span>Goal</span><b>${Math.round(c.target*100)}% / Yr ${c.year_target}</b></div>
@@ -1245,8 +1352,18 @@ function buildCityCards(){
       <div class="stat"><span>Budget</span><b>$${(c.budget/1e6).toFixed(0)}M</b></div>
       <div class="difficulty">${DIFFICULTY[key]}</div>`;
     card.onclick=()=>startGame(key);
+    card.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); startGame(key); } };
     wrap.appendChild(card);
   }
+}
+function timeAgo(ts){
+  if(!ts) return 'earlier';
+  const m=Math.round((Date.now()-ts)/60000);
+  if(m<1) return 'just now';
+  if(m<60) return `${m} min ago`;
+  const h=Math.round(m/60);
+  if(h<24) return `${h} hr ago`;
+  return `${Math.round(h/24)} d ago`;
 }
 function rawRenewPct(c){
   let tot=0,ren=0;
@@ -1255,22 +1372,31 @@ function rawRenewPct(c){
 }
 
 function startGame(key){
-  S=newState(key);
+  enterGame(newState(key));
+  log(`Welcome to ${S.city.name}. Goal: reach ${Math.round(S.city.target*100)}% renewable by Year ${S.city.year_target}.`,'good');
+}
+function resumeGame(save){
+  enterGame(restoreState(save));
+  log(`Resumed ${S.city.name} at Year ${S.year}. `
+     +`${Math.round(S.renewPct*100)}% renewable, target ${Math.round(S.city.target*100)}% by Year ${S.city.year_target}.`,'good');
+}
+// shared screen/HUD setup for both a new campaign and a resumed one
+function enterGame(state){
+  S=state;
   document.getElementById('select-screen').classList.add('hidden');
   document.getElementById('game-screen').classList.remove('hidden');
   document.getElementById('end-overlay').classList.add('hidden');
-  document.getElementById('tb-city').textContent=CITIES[key].name;
+  document.getElementById('tb-city').textContent=S.city.name;
   document.getElementById('price-slider').value=Math.round(S.price*100);
   document.getElementById('price-val').textContent='$'+S.price.toFixed(2);
   document.getElementById('price-base').textContent='baseline $'+S.city.baseline.toFixed(2);
   S.tab='renewable';
   document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab==='renewable'));
-  autoPaused=false; syncSpeedButtons(1);   // a replay always starts at 1x, unpaused
+  autoPaused=false; syncSpeedButtons(S.paused?0:(S.speed||1));
   resize();
   R3D.buildWorld(S, GRID);   // build the 3D world (terrain, decorations, buildings)
   refreshBuildMenu();
   devSync();                 // reflect this city's defaults into the dev panel
-  log(`Welcome to ${S.city.name}. Goal: reach ${Math.round(S.city.target*100)}% renewable by Year ${S.city.year_target}.`,'good');
 }
 
 function resize(){
@@ -1532,6 +1658,7 @@ window.addEventListener('DOMContentLoaded',()=>{
     document.getElementById('end-overlay').classList.add('hidden');
     document.getElementById('select-screen').classList.remove('hidden');
     S=null;
+    buildCityCards();          // drop the resume card for the finished campaign
   };
   requestAnimationFrame(loop);
   // debug/screenshot hooks: ?city=reno&t=4 jumps straight into a game

@@ -42,6 +42,13 @@ body{
   padding:3px 0; color:var(--dim); }
 .city-card .stat b{ color:var(--text); }
 .city-card .difficulty{ margin-top:12px; font-size:12px; font-weight:600; }
+/* resume card — visually distinct so it reads as "pick up where you left off" */
+.resume-card{ border-color:var(--green); background:linear-gradient(160deg,#16281f,#161d2e 60%); }
+.resume-card:hover{ border-color:var(--green); }
+.resume-card .difficulty{ color:var(--green); }
+.resume-tag{ position:absolute; top:10px; right:12px; font-size:10px; letter-spacing:1px;
+  text-transform:uppercase; color:var(--green); background:rgba(70,217,138,.14);
+  padding:2px 8px; border-radius:20px; }
 
 /* ---------- Game layout ----------
    NOTE: grid items default to min-width:auto, which lets a wide item (the build

@@ -75,6 +75,7 @@ function loadGame() {
     ;globalThis.__api = { newState, update, yearEnd, recalcGeneration, currentDemand,
       annualCosts, PLANTS, CITIES, POLICIES, RENEW_SOURCES, YEAR_SECONDS,
       placeBuildingObj, findZonedSpot, bgroupOf, tryPlace, tryDemolish, footprintFree,
+      serializeState, restoreState,
       get S(){ return S; }, set S(v){ S = v; } };
   `, ctx, { filename: 'game.js' });
   return ctx.__api;
@@ -308,6 +309,93 @@ for (const key of CITY_KEYS) {
   check(`${key}: a greedy build-out wins by year ${city.year_target}`, r.won, outcome);
   if (VERBOSE) console.log(`       ${key}: ${outcome}; budget $${M(S.budget)}, ` +
     `morale ${S.morale.toFixed(0)}, renew ${pct(S.renewPct)}, price $${S.price.toFixed(2)}`);
+}
+
+/* ---- 5c. capital required vs capital available ----
+   Diagnostic, not a pass/fail: how much money a winning build-out costs,
+   against how much the city actually earns before its deadline. A ratio above
+   1.0 means the target cannot be paid for, no matter how well it is played. */
+console.log('\nCapital required vs available:');
+{
+  const rows = [];
+  for (const key of CITY_KEYS) {
+    const city = api.CITIES[key];
+    // (a) cost of a winning build-out, with money removed as a constraint
+    api.S = api.newState(key);
+    const Sw = api.S;
+    Sw.dev.noBankrupt = true;
+    // Track capital spent directly: revenue keeps flowing into S.budget each
+    // year, so the budget delta alone would not isolate what the build-out cost.
+    let spent = 0;
+    const BIG = 1e12;
+    Sw.budget = BIG;
+    let spendAtWin = null, lastYear = 1;
+    for (let i = 0; i < Math.ceil((city.year_target + 4) * api.YEAR_SECONDS * 30); i++) {
+      api.update(1 / 30);
+      if (Sw.year !== lastYear) {
+        lastYear = Sw.year;
+        const before = Sw.budget;
+        greedyPlayer(api, Sw);
+        spent += Math.max(0, before - Sw.budget);   // what the player chose to buy
+        Sw.budget = BIG;                            // keep money a non-constraint
+      }
+      if (Sw.renewPct >= city.target) { spendAtWin = spent; break; }
+      if (Sw.over) break;
+    }
+    // (b) money the city actually accumulates doing nothing, by the deadline
+    const passive = simulate(api, key, city.year_target);
+    const available = passive.S.budget;
+    const needed = spendAtWin;
+    rows.push({ key, needed, available, year: passive.S.year, ended: passive.over });
+  }
+  for (const r of rows) {
+    const ratio = r.needed == null ? null : r.needed / Math.max(1, r.available);
+    const verdict = r.needed == null ? 'target not reached even unfunded'
+      : ratio > 1 ? `\x1b[31mUNAFFORDABLE (${ratio.toFixed(1)}x)\x1b[0m`
+      : `affordable (${(ratio * 100).toFixed(0)}% of funds)`;
+    console.log(`  ${r.key.padEnd(8)} needs $${(r.needed == null ? 0 : r.needed / 1e6).toFixed(0).padStart(5)}M · ` +
+      `earns $${(r.available / 1e6).toFixed(0).padStart(5)}M by yr ${api.CITIES[r.key].year_target} · ${verdict}`);
+  }
+}
+
+/* ---- 5d. a save must round-trip exactly ----
+   S.tiles and S.buildings share object references, so a naive JSON dump would
+   duplicate every building and desync the map from the simulation. Confirm the
+   descriptor-and-replay approach reproduces the grid it came from. */
+console.log('\nSave / restore round-trip:');
+for (const key of ['reno', 'nyc', 'seattle']) {
+  // play a while so there is real state to lose: growth, policies, new plants
+  api.S = api.newState(key);
+  const A = api.S;
+  for (let i = 0; i < api.YEAR_SECONDS * 30 * 4; i++) api.update(1 / 30);
+  greedyPlayer(api, A);
+  // greedyPlayer can pass demand-cutting policies, and S.demand is only
+  // refreshed by update(); refresh it here so A and B are compared at the same
+  // policy state rather than one tick apart.
+  A.demand = api.currentDemand(A).d;
+  api.recalcGeneration(A);
+
+  const blob = JSON.parse(JSON.stringify(api.serializeState(A)));
+  const B = api.restoreState(blob);
+  api.recalcGeneration(B);
+
+  const same = (f, tol = 1e-6) => Math.abs(f(A) - f(B)) <= tol * Math.max(1, Math.abs(f(A)));
+  check(`${key}: building count survives`, A.buildings.length === B.buildings.length,
+    `${A.buildings.length} -> ${B.buildings.length}`);
+  check(`${key}: generation survives`, same(s => s.gen),
+    `${M(A.gen)} -> ${M(B.gen)}`);
+  check(`${key}: renewable share survives`, same(s => s.renewPct),
+    `${pct(A.renewPct)} -> ${pct(B.renewPct)}`);
+  check(`${key}: budget/year/morale survive`,
+    A.budget === B.budget && A.year === B.year && A.morale === B.morale,
+    `budget ${M(A.budget)}->${M(B.budget)}, yr ${A.year}->${B.year}, morale ${A.morale}->${B.morale}`);
+  check(`${key}: policies survive`, A.policies.size === B.policies.size &&
+    [...A.policies].every(p => B.policies.has(p)),
+    `${[...A.policies].join(',')} -> ${[...B.policies].join(',')}`);
+  check(`${key}: no tile is occupied without a building`,
+    B.tiles.flat().every(t => !t.occupied || B.buildings.some(b =>
+      t.col >= b.col && t.col < b.col + b.size && t.row >= b.row && t.row < b.row + b.size)),
+    'orphaned occupied tiles would block future placement');
 }
 
 /* ---- 6. no NaN/Infinity can reach the HUD under stress ---- */
