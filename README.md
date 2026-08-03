@@ -1,0 +1,219 @@
+# ⚡ Reno Power Builder
+
+**An isometric city-builder about running a real city's electricity grid.**
+
+Congressional App Challenge 2026 · Nevada's 2nd Congressional District (NV-02)
+
+> Place power plants, balance supply against exponentially growing demand, set the
+> electricity rate, and pass policy — while a day/night cycle ticks through the years
+> and the sky above your city shifts from smoggy brown to clean blue.
+
+---
+
+## Why this app
+
+Northern Nevada is one of the fastest-growing data-center markets in the country. Every
+new facility is a permanent, round-the-clock load added to a grid that also has to serve
+a growing population — and every megawatt has to come from somewhere, at a price someone
+pays, with emissions someone breathes.
+
+That trade-off is usually argued about in abstractions: *rates*, *capacity factors*,
+*renewable portfolio standards*. It's hard to feel. Reno Power Builder makes it something
+you operate. You watch data centers appear on your map one by one. You watch demand curve
+upward. You choose whether to meet it with a gas plant you can afford today or solar that
+goes dark every night unless you also paid for storage. You raise the rate to cover it and
+watch morale fall.
+
+The numbers are not invented. Starting generation mixes, residential rates, plant costs,
+and emission factors come from EIA, EPA eGRID, NREL, and utility filings — see
+[Data sources](#data-sources).
+
+---
+
+## Play it
+
+**[▶ Play in your browser](#)** ← *replace with your GitHub Pages URL once deployed*
+
+Or run it locally — it's a static site with no build step and no dependencies to install:
+
+```bash
+git clone <your-repo-url>
+cd reno-power-builder
+python -m http.server 8000
+# open http://localhost:8000
+```
+
+> **Why a server rather than double-clicking `index.html`?** Browsers block WebGL texture
+> loading over `file://`. The terrain textures are inlined as data URIs in `tiles_data.js`
+> specifically so the game *mostly* works from disk, but a local server is the supported
+> path.
+
+Requires a browser with WebGL (any current Chrome, Firefox, Edge, or Safari).
+
+---
+
+## Controls
+
+| Action | Input |
+|---|---|
+| Pan the map | Drag with the mouse, or **arrow keys** / **WASD** |
+| Zoom | Scroll wheel, or **+** / **−** |
+| Re-centre the map | **C** |
+| Place a building | Pick it from the bottom bar, then click a tile |
+| Cancel placement | **Esc** |
+| Simulation speed | **0** pause · **1** normal · **2** double · **4** quadruple |
+| Demolish | Demolish tab, then click a building (costs 20% of build price) |
+
+The game pauses itself if you switch away from the tab, so you can't lose a city while
+you're reading something else.
+
+---
+
+## How the simulation works
+
+Everything the player sees is driven by a small number of interacting models. This is the
+part worth reading if you're evaluating the engineering.
+
+**Demand grows exponentially.** Homes and data centers compound continuously at
+per-city rates using Pe<sup>rt</sup>, and each one that spawns is drawn on the map — so
+exponential growth is something you *watch happen* rather than read off a chart. Data
+centers are enormous discrete jumps (~200,000–250,000 MWh/yr each); homes are a smooth
+ramp.
+
+**Growth responds to how you run the grid.** Rates are not fixed inputs. Each year the
+housing growth rate bends on electricity price, morale and how much of the year the city
+spent in blackout; the data-center growth rate bends on price *relative to that city's
+own baseline*, on how clean the grid is, and — hardest of all — on reliability. Price the
+grid badly and the tenants you were building for stop arriving.
+
+**Solar actually sets with the sun.** A full day/night cycle is one in-game year. Solar
+output follows the daylight curve to exactly zero at night, so a solar-only grid browns
+out after dusk. Battery storage tracks real energy: it discharges precisely the shortfall
+the rest of the grid leaves and recharges from daytime surplus at 85% round-trip
+efficiency, so the charge meter is honest and blackouts can only begin once it truly hits
+empty.
+
+**Blackouts are gradual.** A deficit darkens individual neighbourhoods first — visibly,
+on the map, with the window lights going out — and only cascades to a full loss if it
+deepens or persists.
+
+**The city builds itself plausibly.** New buildings aren't scattered at random. A zoning
+pass keeps housing away from industry, pulls same-kind buildings into clusters, and scores
+sites for desirability — families pay for water views and avoid mountains, data centers
+want cheap inland land near existing generation, solar farms prefer desert, wind farms
+prefer ridgelines. The keep-out radius relaxes as land runs short, so growth never
+hard-stalls.
+
+**The world is real 3D.** An orthographic camera at 45° yaw / 30° elevation gives the
+classic 2:1 dimetric look, but it's a genuine Three.js scene with a depth buffer and real
+shadows, rendered to a low-resolution buffer and upscaled nearest-neighbour for a
+pixel-art finish. Every building is procedural low-poly geometry — no building sprites.
+Terrain is instanced voxel blocks whose UVs are cut so one 32×32 pixel-art sprite wraps
+onto a real 3D box.
+
+---
+
+## Project structure
+
+```
+index.html          markup + HUD skeleton
+style.css           layout, theme, responsive rules
+game.js             simulation, economy, city data, hand-authored maps, UI, input
+renderer3d.js       Three.js renderer: terrain, procedural buildings, day/night, weather
+tiles_data.js       terrain textures inlined as data URIs (generated)
+lib/three.min.js    Three.js r15x (vendored, MIT)
+assets/             source art packs (see Credits)
+tools/              Python asset pipeline — see below
+```
+
+### `tools/` — the art pipeline
+
+The building models are not hand-placed in a 3D editor. `tools/blender_assets.py` defines
+every plant as code (boxes, cylinders, lathes, prisms in Blender coordinates), and
+`renderer3d.js` is a direct port of that same description into Three.js — which is why the
+in-game models match the Blender renders exactly. The rest of the pipeline
+(`genassets.py`, `postprocess.py`, `montage.py`, `gen_gui.py`) renders, trims, and
+contact-sheets sprites for reference.
+
+These scripts are development tooling, not required to run the game.
+
+---
+
+## Data sources
+
+| Metric | Value | Source |
+|---|---|---|
+| Nevada renewable share | ~39% | EIA State Electricity Profiles 2024 |
+| NYC renewable share | ~14% | NYISO 2024 |
+| Seattle renewable share | ~91% | Seattle City Light 2024 |
+| Natural gas emission factor | 410 kg CO₂/MWh | EPA eGRID WECC |
+| Coal emission factor | 910 kg CO₂/MWh | EPA eGRID |
+| Avg Reno home annual electricity | 12,000 kWh | EIA RECS, Mountain region |
+| NV Energy residential rate | ~$0.12/kWh | NV Energy tariff |
+| ConEd NYC residential rate | ~$0.21/kWh | ConEd 2024 |
+| Seattle City Light rate | ~$0.10/kWh | SCL 2024 |
+| Utility-scale solar cost | ~$20M / 50MW | NREL ATB 2024 |
+| Utility-scale wind cost | ~$25M / 50MW | NREL ATB 2024 |
+| Battery storage cost | ~$15M / 50MWh | NREL ATB 2024 |
+| Typical data-center PUE | 1.5 | Uptime Institute Global Survey 2024 |
+| Avg US car CO₂ per year | 4.6 tons | EPA |
+
+Values are rounded and tuned for playability — this is a game that argues from real
+numbers, not a forecasting tool.
+
+---
+
+## Credits
+
+**Code, game design, simulation model, and 3D building models:** original work by the author.
+
+**Third-party:**
+
+| What | Used for | Licence |
+|---|---|---|
+| [Three.js](https://threejs.org) r15x | 3D rendering | MIT |
+| "Isometric Tileset" pixel-art pack | ground/terrain block textures | ⚠️ *fill in — see below* |
+| "Isometric City – Starter Set" | not currently used (see note) | ⚠️ *fill in — see below* |
+
+> ### ⚠️ Action needed before submitting
+>
+> Neither downloaded art pack shipped a licence file, and the CAC rules require you to
+> disclose third-party assets. Before you submit, find where you downloaded each pack
+> (itch.io / Kenney / OpenGameArt / a marketplace) and record the creator's name, a link,
+> and the licence terms in the table above.
+>
+> Note also that **only ~18 of the 638 PNGs in `assets/` are actually used** — the terrain
+> block textures, and even those load from the inlined data URIs in `tiles_data.js`. The
+> 500-file "Isometric City – Starter Set" and the `assets/buildings/` and `assets/tiles/`
+> sprites are left over from the earlier 2D-sprite version and are no longer referenced by
+> any code. Deleting the unused packs would shrink the repo dramatically and remove the
+> need to license art you don't ship.
+
+---
+
+## Developer sandbox
+
+A sandbox panel (budget cheats, growth-rate sliders, time-of-day scrub, instant win/lose)
+is built in for testing and for demoing specific scenarios without playing to them.
+
+- Press the **`` ` ``** (backtick) key at any time, or
+- add `?dev` to the URL to also show a gear button.
+
+It is hidden by default so it never appears during normal play.
+
+Other URL parameters, handy for recording a demo video:
+
+| Parameter | Effect |
+|---|---|
+| `?city=reno` | jump straight into a city (`reno`, `nyc`, `seattle`, `la`, `sf`) |
+| `&t=5` | start at a given time offset (seconds) — controls time of day |
+| `&pause` | start paused |
+| `&zoom=1.5` | start zoomed |
+| `&px=3` | chunkier pixels (larger upscale factor) |
+
+---
+
+## Licence
+
+Original code and assets © the author. Third-party assets remain under their own licences —
+see [Credits](#credits).
