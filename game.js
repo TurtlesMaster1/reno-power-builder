@@ -114,9 +114,16 @@ const CITIES = {
     win:"Fog City reached 90% renewable, riding the Bay's wind and the Sierra's water.",
   },
 };
-// difficulty hint for cards
-const DIFFICULTY = { reno:'★★☆ Balanced', nyc:'★★★ Hard (dense)', seattle:'★☆☆ Stay clean',
-  la:'★★☆ Solar-rich', sf:'★★★ Tight & pricey' };
+// Difficulty hint for cards. Stored as a count rather than a "★★☆" string: the
+// hollow star (U+2606) falls back to a filled glyph in the default Windows UI
+// font, so every city advertised the same three solid stars.
+const DIFFICULTY = { reno:{n:2, label:'Balanced'}, nyc:{n:3, label:'Hard (dense)'},
+  seattle:{n:1, label:'Stay clean'}, la:{n:2, label:'Solar-rich'},
+  sf:{n:3, label:'Tight & pricey'} };
+
+// Policy tags were bare colour words ("green"/"yellow"/"red") with no legend,
+// which meant nothing on their own and nothing at all to a colourblind player.
+const TAG_LABEL = { green:'popular', yellow:'mixed', red:'risky' };
 
 const GEN_TO_PLANT = { natural_gas:'gas', solar:'solar', geothermal:'geothermal', wind:'wind',
   hydro:'hydro', coal:'coal', oil:'oil', nuclear:'nuclear' };
@@ -1218,10 +1225,9 @@ function renderPolicies(wrap){
     if(pol.demand) eff.push(`${pol.demand>0?'+':''}${Math.round(pol.demand*100)}% demand`);
     if(pol.morale) eff.push(`${pol.morale>0?'+':''}${pol.morale} morale`);
     card.innerHTML=`<div class="bc-top"><span class="bc-name">${pol.name}</span>
-      <span class="policy-tag tag-${pol.tag}">${pol.tag}</span></div>
-      <div class="bc-cost">${pol.cost>0?fmtMoney(pol.cost):'Free'} · ${ann}</div>
-      <div class="bc-desc">${pol.desc}</div>
-      <div class="bc-line">${eff.join(' · ')}</div>`;
+      <span class="policy-tag tag-${pol.tag}">${TAG_LABEL[pol.tag]||pol.tag}</span></div>
+      <div class="bc-cost">${pol.cost>0?fmtMoney(pol.cost):'Free'} · ${ann}${eff.length?' · ':''}<span class="bc-eff">${eff.join(' · ')}</span></div>
+      <div class="bc-desc">${pol.desc}</div>`;
     const btn=document.createElement('button');
     btn.className='pass-btn'+(passed?' active':'');
     btn.textContent=passed?'✓ Active':'Pass';
@@ -1454,7 +1460,7 @@ function buildCityCards(){
       <div class="stat"><span>Goal</span><b>${Math.round(c.target*100)}% / Yr ${c.year_target}</b></div>
       <div class="stat"><span>Elec. rate</span><b>$${c.baseline.toFixed(2)}/kWh</b></div>
       <div class="stat"><span>Budget</span><b>$${(c.budget/1e6).toFixed(0)}M</b></div>
-      <div class="difficulty">${DIFFICULTY[key]}</div>`;
+      <div class="difficulty">${stars(DIFFICULTY[key].n)} ${DIFFICULTY[key].label}</div>`;
     card.onclick=()=>startGame(key);
     card.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); startGame(key); } };
     wrap.appendChild(card);
@@ -1469,9 +1475,24 @@ function timeAgo(ts){
   if(h<24) return `${h} hr ago`;
   return `${Math.round(h/24)} d ago`;
 }
+// Filled/empty stars as styled spans, so the rating does not depend on the font
+// having a distinct hollow-star glyph.
+function stars(n){
+  let out='';
+  for(let i=1;i<=3;i++) out += `<span class="star${i<=n?' on':''}">★</span>`;
+  return out;
+}
+// Starting renewable share advertised on the card. This has to mirror
+// recalcGeneration()'s nameplate maths — including the city's solar and wind
+// multipliers — or the card promises one number and the HUD shows another a
+// second later (LA was off by 4 points).
 function rawRenewPct(c){
   let tot=0,ren=0;
-  for(const s in c.generation){ tot+=c.generation[s]; if(RENEW_SOURCES.has(s))ren+=c.generation[s]; }
+  for(const s in c.generation){
+    let v=c.generation[s];
+    if(s==='solar') v*=c.solarMult; else if(s==='wind') v*=c.windMult;
+    tot+=v; if(RENEW_SOURCES.has(s)) ren+=v;
+  }
   return tot>0?ren/tot:0;
 }
 

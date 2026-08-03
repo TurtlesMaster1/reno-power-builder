@@ -3,7 +3,7 @@
   --bg:#0e1320; --panel:#161d2e; --panel2:#1d2638; --line:#2a3650;
   --text:#e8edf6; --dim:#8c9bb5; --accent:#46c2ff; --green:#46d98a;
   --red:#ff5d6c; --amber:#ffc24b; --gold:#ffd96b;
-  --buildbar-h:190px;   /* tall enough for the tallest card (policies) */
+  --buildbar-h:196px;   /* tall enough for the tallest card (policies) */
   --sidebar-w:200px;
   --topbar-h:54px;
 }
@@ -17,12 +17,17 @@ body{
 .hidden{ display:none !important; }
 
 /* ---------- City select ---------- */
+/* align-items:center on a scroll container clips overflow past the START edge:
+   once the card grid is taller than the viewport the title is pushed above the
+   top and cannot be scrolled back into view. Centring with auto margins keeps
+   it centred when it fits and scrollable when it does not. */
 #select-screen{
-  display:flex; align-items:center; justify-content:center;
+  display:flex; justify-content:center;
   background:radial-gradient(circle at 50% 30%, #1b2741, #0a0e18 70%);
   overflow:auto;
 }
-.select-inner{ text-align:center; padding:40px; max-width:1100px; }
+.select-inner{ text-align:center; padding:40px; max-width:1100px;
+  margin:auto; width:100%; }
 .title{ font-size:46px; letter-spacing:2px; margin-bottom:8px;
   text-shadow:0 0 24px rgba(70,194,255,.45); }
 .tagline{ color:var(--dim); font-size:17px; margin-bottom:34px; }
@@ -42,6 +47,8 @@ body{
   padding:3px 0; color:var(--dim); }
 .city-card .stat b{ color:var(--text); }
 .city-card .difficulty{ margin-top:12px; font-size:12px; font-weight:600; }
+.star{ color:var(--line); }
+.star.on{ color:var(--gold); }
 /* resume card — visually distinct so it reads as "pick up where you left off" */
 .resume-card{ border-color:var(--green); background:linear-gradient(160deg,#16281f,#161d2e 60%); }
 .resume-card:hover{ border-color:var(--green); }
@@ -168,8 +175,9 @@ body{
 .tag-green{ background:rgba(70,217,138,.2); color:var(--green); }
 .tag-red{ background:rgba(255,93,108,.2); color:var(--red); }
 .tag-yellow{ background:rgba(255,194,75,.2); color:var(--amber); }
-.pass-btn{ margin-top:6px; background:var(--accent); color:#04121d; border:none;
-  border-radius:7px; padding:6px; font-weight:700; cursor:pointer; font-size:12px; }
+.bc-eff{ color:var(--accent); }
+.pass-btn{ margin-top:auto; background:var(--accent); color:#04121d; border:none;
+  border-radius:7px; padding:5px; font-weight:700; cursor:pointer; font-size:12px; }
 .pass-btn:disabled{ background:#33405c; color:var(--dim); cursor:not-allowed; }
 .pass-btn.active{ background:var(--green); }
 
@@ -187,14 +195,14 @@ body{
    chrome (sidebar, top-bar gaps, card widths) rather than reflowing. Checked
    against 1280x720 (a common projector) and 1024x768. */
 @media (max-width:1300px){
-  :root{ --sidebar-w:180px; --buildbar-h:166px; }
+  :root{ --sidebar-w:180px; --buildbar-h:206px; }
   .tb-right{ gap:14px; }
   .tb-stat span{ font-size:16px; }
   .price-control{ width:200px; }
   .event-log{ width:270px; }
 }
 @media (max-width:1100px){
-  :root{ --sidebar-w:164px; --buildbar-h:160px; }
+  :root{ --sidebar-w:164px; --buildbar-h:206px; }
   .tb-logo{ font-size:13px; letter-spacing:0; }
   .tb-city{ display:none; }
   .tb-right{ gap:10px; }
@@ -208,7 +216,7 @@ body{
   .event-log{ width:240px; font-size:11px; }
 }
 @media (max-height:700px){
-  :root{ --buildbar-h:152px; --topbar-h:48px; }
+  :root{ --buildbar-h:178px; --topbar-h:48px; }
   .side-block{ padding:8px; }
   .build-card{ font-size:11px; }
 }
