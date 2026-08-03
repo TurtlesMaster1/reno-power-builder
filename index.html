@@ -35,11 +35,11 @@
         <div class="bar"><div id="hud-morale-fill" class="bar-fill morale-fill"></div></div>
         <span id="hud-morale-num">70%</span>
       </div>
-      <div class="tb-speed">
-        <button data-speed="0" class="spd">⏸</button>
-        <button data-speed="1" class="spd active">▶</button>
-        <button data-speed="2" class="spd">2×</button>
-        <button data-speed="4" class="spd">4×</button>
+      <div class="tb-speed" role="group" aria-label="Simulation speed">
+        <button data-speed="0" class="spd" aria-label="Pause (key 0)" title="Pause · 0">⏸</button>
+        <button data-speed="1" class="spd active" aria-label="Normal speed (key 1)" title="Normal speed · 1">▶</button>
+        <button data-speed="2" class="spd" aria-label="Double speed (key 2)" title="2× speed · 2">2×</button>
+        <button data-speed="4" class="spd" aria-label="Quadruple speed (key 4)" title="4× speed · 4">4×</button>
       </div>
     </div>
   </header>

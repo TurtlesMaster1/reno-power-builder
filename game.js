@@ -1076,6 +1076,26 @@ function updatePlaceHint(){
 }
 
 /* ----------------------------- INPUT ----------------------------------- */
+let panFromKeys=null, autoPaused=false;
+
+function setSpeed(sp){
+  if(!S) return;
+  S.paused = sp===0;
+  if(sp>0) S.speed=sp;
+  autoPaused=false;
+  syncSpeedButtons(sp);
+}
+function syncSpeedButtons(sp){
+  document.querySelectorAll('.spd').forEach(x=>{
+    const on = +x.dataset.speed===sp;
+    x.classList.toggle('active',on);
+    x.setAttribute('aria-pressed', on?'true':'false');
+  });
+}
+function zoomCenter(f){
+  R3D.zoomAt(canvas.clientWidth/2, canvas.clientHeight/2, f);
+}
+
 function setupInput(){
   let dragging=false, dragMoved=false, lastX=0,lastY=0;
   canvas.addEventListener('mousedown',e=>{ dragging=true; dragMoved=false; lastX=e.offsetX; lastY=e.offsetY; });
@@ -1100,10 +1120,51 @@ function setupInput(){
     e.preventDefault();
     R3D.zoomAt(e.offsetX, e.offsetY, e.deltaY<0?1.12:0.89);
   },{passive:false});
+  /* ---- keyboard: the map was mouse-only, so a trackpad-less or keyboard-only
+     player could not move the camera at all. Arrows/WASD pan, +/- zoom,
+     0-4 set speed, Tab-order handled by the build cards being real buttons. */
+  const held=new Set();
+  const PAN_KEYS={ arrowup:[0,-1], w:[0,-1], arrowdown:[0,1], s:[0,1],
+                   arrowleft:[-1,0], a:[-1,0], arrowright:[1,0], d:[1,0] };
+  const typing = e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
   window.addEventListener('keydown',e=>{
-    if(e.key==='Escape'){ S.placeMode=null; updatePlaceHint(); refreshBuildMenu(); }
-    // ` / ~ toggles developer mode (ignore while typing in the dev panel)
-    if((e.key==='`'||e.key==='~') && e.target.tagName!=='INPUT'){ e.preventDefault(); toggleDev(); }
+    if(typing(e)) return;
+    const k=e.key.toLowerCase();
+    if(e.key==='Escape'){ S.placeMode=null; updatePlaceHint(); refreshBuildMenu(); return; }
+    // ` / ~ toggles developer mode
+    if(k==='`'||k==='~'){ e.preventDefault(); toggleDev(); return; }
+    if(!S || S.over) return;
+    if(PAN_KEYS[k]){ held.add(k); e.preventDefault(); return; }
+    if(k==='='||k==='+'){ e.preventDefault(); zoomCenter(1.15); return; }
+    if(k==='-'||k==='_'){ e.preventDefault(); zoomCenter(0.87); return; }
+    if(k==='c'){ e.preventDefault(); R3D.centerOn(); return; }
+    if('01234'.includes(k) && !e.ctrlKey && !e.metaKey){
+      e.preventDefault();
+      const sp = k==='3' ? 4 : +k;             // keys 0,1,2,4 map directly; 3 -> 4x
+      setSpeed(sp);
+    }
+  });
+  window.addEventListener('keyup',e=>held.delete(e.key.toLowerCase()));
+  window.addEventListener('blur',()=>held.clear());
+  // drain the held-key set each frame from the main loop
+  panFromKeys=(dt)=>{
+    if(!held.size) return;
+    let dx=0,dy=0;
+    for(const k of held){ const v=PAN_KEYS[k]; if(v){ dx+=v[0]; dy+=v[1]; } }
+    if(!dx&&!dy) return;
+    const speed=520*dt;                        // px/sec of screen movement
+    const cx=canvas.clientWidth/2, cy=canvas.clientHeight/2;
+    R3D.pan(cx, cy, cx-dx*speed, cy-dy*speed);
+  };
+
+  /* ---- pause when the tab is hidden. The sim runs on requestAnimationFrame,
+     which browsers throttle but do not always stop; leaving the tab could let
+     years tick by (and the city black out) while the player was away. */
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden && S && !S.over && !S.paused){ S.paused=true; autoPaused=true;
+      syncSpeedButtons(0); log('Paused — tab lost focus.','warn'); }
+    else if(!document.hidden && autoPaused){ autoPaused=false; S.paused=false;
+      syncSpeedButtons(S.speed); }
   });
 
   // tabs
@@ -1114,12 +1175,7 @@ function setupInput(){
     updatePlaceHint(); refreshBuildMenu();
   });
   // speed
-  document.querySelectorAll('.spd').forEach(b=>b.onclick=()=>{
-    document.querySelectorAll('.spd').forEach(x=>x.classList.remove('active'));
-    b.classList.add('active');
-    const sp=+b.dataset.speed;
-    S.paused = sp===0; if(sp>0) S.speed=sp;
-  });
+  document.querySelectorAll('.spd').forEach(b=>b.onclick=()=>setSpeed(+b.dataset.speed));
   // price slider
   const slider=document.getElementById('price-slider');
   slider.oninput=()=>{ S.price=+slider.value/100;
@@ -1162,6 +1218,7 @@ function startGame(key){
   document.getElementById('price-base').textContent='baseline $'+S.city.baseline.toFixed(2);
   S.tab='renewable';
   document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab==='renewable'));
+  autoPaused=false; syncSpeedButtons(1);   // a replay always starts at 1x, unpaused
   resize();
   R3D.buildWorld(S, GRID);   // build the 3D world (terrain, decorations, buildings)
   refreshBuildMenu();
@@ -1341,11 +1398,7 @@ function wireDevPanel(p){
     document.getElementById('dev-tod-val').textContent=Math.round(frac*100)+'%';
   });
 
-  p.querySelectorAll('[data-spd]').forEach(b=>b.onclick=()=>need(()=>{
-    const sp=+b.dataset.spd; S.paused=sp===0; if(sp>0) S.speed=sp;
-    // sync the top-bar speed buttons when one matches
-    document.querySelectorAll('.spd').forEach(x=>x.classList.toggle('active',+x.dataset.speed===sp));
-  }));
+  p.querySelectorAll('[data-spd]').forEach(b=>b.onclick=()=>need(()=>setSpeed(+b.dataset.spd)));
   p.querySelector('#dev-spawn-home').onclick=()=>need(devSpawnHome);
   p.querySelector('#dev-spawn-dc').onclick=()=>need(devSpawnDC);
   p.querySelector('#dev-win').onclick=()=>need(()=>{ S.won=true; gameOver(true, S.city.win); });
@@ -1408,6 +1461,7 @@ let lastT=0;
 function loop(ts){
   const dt=Math.min(0.05,(ts-lastT)/1000)||0; lastT=ts;
   if(S && !document.getElementById('game-screen').classList.contains('hidden')){
+    if(panFromKeys) panFromKeys(dt);
     update(dt);
     render(dt);
     renderMini();
