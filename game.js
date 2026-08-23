@@ -170,7 +170,7 @@ let canvas, mini, mctx;
 function newState(cityKey){
   const c = CITIES[cityKey];
   const s = {
-    city:c, tiles:[], buildings:[], offmap:{ gen:0, renewGen:0, co2:0 },
+    city:c, tiles:[], buildings:[], offmap:{ gen:0, renewGen:0, co2:0, bySrc:{} },
     time:0, year:1, speed:1, paused:false,
     budget:c.budget, morale:c.morale_start, price:c.baseline,
     fuelMult:1.0, demandMult:1.0,
@@ -182,6 +182,7 @@ function newState(cityKey){
     yrSold:0, yrHours:0,        // energy actually billed this year (see yearEnd)
     yrGen:0, yrRenew:0,         // energy generated / renewable share, this year
     yearRenewShare:0,           // last completed year's renewable share
+    mix:{},                     // live generation by source, rebuilt each frame
     targetHeldYears:0,          // consecutive clean years at/above the target
     homeSprites:0, dcSprites:0, dcRate:c.r_dc, homeRate:c.r_homes,
     homesNow:c.homes_start, dcsNow:c.dc_start, blackoutYear:0,
@@ -835,6 +836,7 @@ function placeStartingPlants(s){
     if(!plantKey){ // 'other' or unmapped -> off-map fixed
       s.offmap.gen += total;
       if(RENEW_SOURCES.has(src)) s.offmap.renewGen += total;
+      s.offmap.bySrc[src] = (s.offmap.bySrc[src]||0) + total;
       continue;
     }
     const p = PLANTS[plantKey];
@@ -846,7 +848,8 @@ function placeStartingPlants(s){
       const spot = findZonedSpot(s, p, bgroupOf('plant', plantKey));
       if(spot){ const b=placeBuildingObj(s, spot.col, spot.row, 'plant', plantKey, per); b.scale=1; placed++; }
       else { s.offmap.gen += per; if(RENEW_SOURCES.has(plantKey)) s.offmap.renewGen += per;
-        s.offmap.co2 += p.co2 * (per/p.cap); }
+        s.offmap.co2 += p.co2 * (per/p.cap);
+        s.offmap.bySrc[plantKey] = (s.offmap.bySrc[plantKey]||0) + per; }
     }
   }
 }
@@ -879,10 +882,17 @@ function recalcGeneration(s, tOverride){
   const t = tOverride!=null ? tOverride : (s.time/YEAR_SECONDS)%1;
   const solarMult = getSolarMult(t) * s.city.solarMult;
   let gen=0, renew=0, clean=0, co2=0, battery=0;
+  /* Per-source breakdown, accumulated in the same pass that sums the total.
+     The grid balance panel could always tell you whether supply covered demand
+     but never what supply was MADE of, which is the one question the whole game
+     is about — and at night it is the difference between a margin you can trust
+     and one that is 70% solar and about to vanish. */
+  const mix = s.mix; for(const k in mix) delete mix[k];
+  const add = (k, v) => { if(v>0) mix[k] = (mix[k]||0) + v; };
   for(const b of s.buildings){
     if(b.rooftop){            // houses upgraded with rooftop solar panels
       const out = PLANTS.rooftop.cap * solarMult;
-      gen += out; renew += out; clean += out;
+      gen += out; renew += out; clean += out; add('rooftop', out);
     }
     if(b.kind!=='plant') continue;
     const p = PLANTS[b.plant];
@@ -891,6 +901,7 @@ function recalcGeneration(s, tOverride){
     if(p.solar) out *= solarMult;
     else if(p.wind) out *= s.city.windMult;
     gen += out;
+    add(b.plant, out);
     if(RENEW_SOURCES.has(b.plant)) renew += out;
     if(p.co2===0) clean += out;
     co2 += p.co2 * b.capRatio;
@@ -898,12 +909,14 @@ function recalcGeneration(s, tOverride){
   // off-map fixed
   gen += s.offmap.gen; renew += s.offmap.renewGen; co2 += s.offmap.co2;
   clean += s.offmap.renewGen;
+  for(const k in s.offmap.bySrc) add(k, s.offmap.bySrc[k]);
   // battery dispatches on demand: it covers exactly the shortfall the rest of
   // the grid leaves, for as long as charge remains. Depletion (tracked as real
   // energy in update()) is the only limit — no blackouts above 0% charge.
   const soc = s.batterySoC!=null ? s.batterySoC : 1;
   const batt = (battery>0 && soc>0) ? Math.max(0, s.demand - gen) : 0;
   gen += batt; renew += batt; clean += batt;
+  add('battery', batt);
   s.batteryDispatch = batt;
   s.batteryStore = battery;        // total storage capacity (for the SoC meter)
   s.gen=gen; s.renewGen=renew; s.cleanGen=clean; s.co2=co2;
@@ -1273,7 +1286,8 @@ function serializeState(s){
     peakShave:s.peakShave, moraleBuffer:s.moraleBuffer,
     nuclearUnlocked:s.nuclearUnlocked, coalBanned:s.coalBanned,
     policies:[...s.policies],
-    offmap:{ gen:s.offmap.gen, renewGen:s.offmap.renewGen, co2:s.offmap.co2 },
+    offmap:{ gen:s.offmap.gen, renewGen:s.offmap.renewGen, co2:s.offmap.co2,
+             bySrc:Object.assign({}, s.offmap.bySrc) },
     buildings:s.buildings.map(b=>({
       col:b.col, row:b.row, kind:b.kind, plant:b.plant, cap:b.cap,
       rooftop:!!b.rooftop })),
@@ -1305,7 +1319,8 @@ function restoreState(d){
     }
   }
   s.buildings = [];
-  s.offmap = { gen:d.offmap.gen, renewGen:d.offmap.renewGen, co2:d.offmap.co2 };
+  s.offmap = { gen:d.offmap.gen, renewGen:d.offmap.renewGen, co2:d.offmap.co2,
+               bySrc:Object.assign({}, d.offmap.bySrc||{}) };
   for(const sb of d.buildings){
     const t = s.tiles[sb.row] && s.tiles[sb.row][sb.col];
     if(!t) continue;                                   // map changed — skip
@@ -1394,6 +1409,78 @@ function fmtMWh(v){ // v in MWh/yr
 }
 function fmtTons(v){ if(v>=1e6) return (v/1e6).toFixed(1)+'M t'; return (v/1e3).toFixed(0)+'k t'; }
 function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+
+/* Colours for the generation mix. Deliberately NOT the PLANTS[].color values —
+   those are what the models are painted, chosen so a gas turbine and a wind
+   mast look right next to each other on the map, which makes them useless as
+   a data key (solar and hydro are both blue). These are keyed to the fuel:
+   yellow sun, blue water, green earth, grey gas, black coal. */
+const MIX_COLORS = {
+  solar:'#e8b33a', rooftop:'#f2cf72', wind:'#8fc7e8', hydro:'#3f8fb0',
+  micro_hydro:'#3f8fb0', geothermal:'#6e9c58', nuclear:'#b48ec9',
+  battery:'#caa64a', gas:'#8a93a3', natural_gas:'#8a93a3', peaker:'#a8adb6',
+  coal:'#4a4a52', oil:'#6e5a4a', other:'#9a8c78',
+};
+const MIX_LABELS = {
+  solar:'Solar', rooftop:'Rooftop solar', wind:'Wind', hydro:'Hydro',
+  micro_hydro:'Hydro', geothermal:'Geothermal', nuclear:'Nuclear',
+  battery:'Battery', gas:'Natural gas', natural_gas:'Natural gas',
+  peaker:'Peaker gas', coal:'Coal', oil:'Oil / diesel', other:'Imported',
+};
+const mixColor = k => MIX_COLORS[k] || '#9a8c78';
+const mixLabel = k => MIX_LABELS[k] || k;
+
+/* Fold the raw per-source numbers into what the panel shows: hydro and
+   micro-hydro are one line, anything under a rounding error of the total is
+   swept into "other", and the result is sorted biggest first. */
+function mixRows(){
+  const merged = {};
+  for(const k in S.mix){
+    const key = k === 'micro_hydro' ? 'hydro' : k;
+    merged[key] = (merged[key]||0) + S.mix[k];
+  }
+  const total = Object.values(merged).reduce((a,b)=>a+b, 0);
+  const rows = [];
+  let swept = 0;
+  for(const k in merged){
+    if(total>0 && merged[k]/total < 0.01){ swept += merged[k]; continue; }
+    rows.push({ key:k, mwh:merged[k], pct: total>0 ? merged[k]/total : 0 });
+  }
+  if(swept>0) rows.push({ key:'other', mwh:swept, pct: total>0 ? swept/total : 0 });
+  rows.sort((a,b) => b.mwh - a.mwh);
+  return { rows, total };
+}
+
+/* The panel is rebuilt from scratch each time the SHAPE changes (a new source
+   came online, one dropped out) and otherwise only has its widths and numbers
+   written, so the DOM is not thrashed sixty times a second for a bar that
+   mostly does not move. */
+let _mixKey = '';
+function renderMix(){
+  const { rows, total } = mixRows();
+  const bar = document.getElementById('mix-bar');
+  const legend = document.getElementById('mix-legend');
+  const key = rows.map(r=>r.key).join(',');
+  if(key !== _mixKey){
+    _mixKey = key;
+    bar.innerHTML = rows.map(r =>
+      `<div class="mix-seg" data-k="${r.key}" style="background:${mixColor(r.key)}"></div>`).join('');
+    legend.innerHTML = rows.map(r =>
+      `<div class="mix-row" data-k="${r.key}">`
+      + `<span class="mix-dot" style="background:${mixColor(r.key)}"></span>`
+      + `<span>${mixLabel(r.key)}</span><b>0%</b></div>`).join('');
+  }
+  const segs = bar.children, legs = legend.children;
+  for(let i=0;i<rows.length;i++){
+    const r = rows[i];
+    if(segs[i]) segs[i].style.width = (r.pct*100).toFixed(2)+'%';
+    const row = legs[i];
+    if(!row) continue;
+    row.classList.toggle('idle', r.mwh <= 0);
+    row.lastElementChild.textContent = Math.round(r.pct*100)+'%';
+    row.title = `${mixLabel(r.key)} — ${fmtMWh(r.mwh)} of ${fmtMWh(total)} right now`;
+  }
+}
 /* Renewable share of the energy delivered SO FAR THIS YEAR — the running
    version of the number yearEnd() grades the target against. Early in a year
    the integrator has barely any energy in it and the ratio is dominated by
@@ -1469,6 +1556,7 @@ function updateHUD(){
     document.getElementById('hud-battery-num').textContent=pct+'%';
     document.getElementById('hud-battery-fill').style.width=pct+'%';
   } else bwrap.style.display='none';
+  renderMix();
   document.getElementById('blackout-warn').classList.toggle('hidden', !S.blackout);
 }
 

@@ -954,7 +954,7 @@ const R3D = (() => {
     // --- existing buildings ---
     for (const b of S.buildings) addBuilding(S, b);
 
-    centerOn();
+    centerOn(builtBounds(S, 4));
   }
   const fract = x => x - Math.floor(x);
 
@@ -1371,11 +1371,52 @@ const R3D = (() => {
     if (groundPoint(mx, my, _p1)) { CAM.tx += _p0.x - _p1.x; CAM.tz += _p0.z - _p1.z; }
     updateCamera();
   }
-  function centerOn() {
-    CAM.tx = 0; CAM.tz = 0;
+  /* Frame the TOWN, not the board. The 40x40 grid is mostly open country at the
+     start — fitting all of it put a village in the middle of a mostly empty
+     screen and made the opening read as "nothing here yet". Framing the
+     built-up area instead fills the view with the thing you are looking after,
+     and zooming out to the whole map is one scroll away.
+
+     Screen extent of a world-space box under the fixed 45 yaw / 30 elevation
+     orthographic camera: the two ground axes both project onto screen X at
+     cos(45), so width scales with (dx + dz); on screen Y they are foreshortened
+     by sin(30) on top of that, and BUILD_HEAD leaves room for a tower at the
+     back edge, which is the tallest thing that can stick up out of the box. */
+  const BUILD_HEAD = 9;
+  function centerOn(bounds) {
     const w = canvas.clientWidth || canvas.width, h = canvas.clientHeight || canvas.height;
-    CAM.zoom = Math.max(12, Math.min(w / (GRIDN * 1.45), h / (GRIDN * 0.95)));
+    // Called with no argument (the C key) means "put me back where I started",
+    // which is the town — not the empty board the town sits on.
+    if (!bounds) bounds = builtBounds(boundState, 4);
+    let c0 = 0, c1 = GRIDN - 1, r0 = 0, r1 = GRIDN - 1;
+    if (bounds) { c0 = bounds.c0; c1 = bounds.c1; r0 = bounds.r0; r1 = bounds.r1; }
+    CAM.tx = (worldX(c0) + worldX(c1)) / 2;
+    CAM.tz = (worldZ(r0) + worldZ(r1)) / 2;
+    const dx = c1 - c0 + 1, dz = r1 - r0 + 1;
+    const span = dx + dz;
+    const sw = 0.72 * span, sh = 0.36 * span + BUILD_HEAD;
+    // the upper clamp stops a three-building sandbox from opening nose-first
+    CAM.zoom = Math.max(12, Math.min(46, w / sw, h / sh));
     updateCamera();
+  }
+
+  /* The bounding box of everything built, padded so the edge of town is not
+     flush against the edge of the screen. Falls back to the whole board when
+     there is nothing on it yet. */
+  function builtBounds(S, pad) {
+    if (!S || !S.buildings.length) return null;
+    let c0 = Infinity, c1 = -Infinity, r0 = Infinity, r1 = -Infinity;
+    for (const b of S.buildings) {
+      const sz = b.size || 1;
+      if (b.col < c0) c0 = b.col;
+      if (b.row < r0) r0 = b.row;
+      if (b.col + sz - 1 > c1) c1 = b.col + sz - 1;
+      if (b.row + sz - 1 > r1) r1 = b.row + sz - 1;
+    }
+    return {
+      c0: Math.max(0, c0 - pad), c1: Math.min(GRIDN - 1, c1 + pad),
+      r0: Math.max(0, r0 - pad), r1: Math.min(GRIDN - 1, r1 + pad),
+    };
   }
 
   /* --------------------------- hover highlight ------------------------ */

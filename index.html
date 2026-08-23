@@ -17,7 +17,7 @@
 <!-- Cache-busting version. Browsers hold on to these files hard: without a
      changing query a returning player (or you, mid-edit) silently keeps running
      the previous build. Bump RPB_V on every release. -->
-<link rel="stylesheet" href="style.css?v=6" />
+<link rel="stylesheet" href="style.css?v=8" />
 </head>
 <body>
 
@@ -103,6 +103,12 @@
       <div class="kv"><span>CO₂ / yr</span><b id="hud-co2">0</b></div>
     </div>
 
+    <div class="side-block">
+      <div class="side-label">Where power comes from</div>
+      <div id="mix-bar" class="mix-bar" role="img" aria-label="Live generation mix"></div>
+      <div id="mix-legend" class="mix-legend"></div>
+    </div>
+
     <div id="blackout-warn" class="blackout-warn hidden" role="status">Rolling blackouts</div>
   </aside>
 
@@ -143,8 +149,8 @@
 </div>
 
 <script src="lib/three.min.js"></script>
-<script src="tiles_data.js?v=6"></script>
-<script src="renderer3d.js?v=6"></script>
-<script src="game.js?v=6"></script>
+<script src="tiles_data.js?v=8"></script>
+<script src="renderer3d.js?v=8"></script>
+<script src="game.js?v=8"></script>
 </body>
 </html>
