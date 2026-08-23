@@ -53,6 +53,13 @@ function makeContext() {
   const win = {
     addEventListener() {}, removeEventListener() {},
     requestAnimationFrame: () => 0,
+    /* The game debounces its save on deliberate player actions, so it wants
+       timers to exist. They are deliberately inert here: firing them would
+       serialise the entire board on every build, and the greedy-player tests
+       put up hundreds of plants -- it took the suite from seconds to minutes.
+       The year-boundary save still runs, which is the path worth exercising. */
+    setTimeout: () => 0,
+    clearTimeout: () => {},
     location: { search: '' },
     URLSearchParams,
     document: doc,
@@ -581,6 +588,24 @@ for (const key of CITY_KEYS) {
     .map(b => `${b.plant} ${(b.cap / api.PLANTS[b.plant].cap * 100).toFixed(0)}%`);
   check(`${key}: no plant is rated above 100% of its own capacity`, over.length === 0,
     over.join(', ') || 'all within nameplate');
+}
+
+/* ---- 4i. an ending has to say what actually happened ----
+   The loss text was one hardcoded sentence, "short of the N% target", printed
+   whatever the numbers were -- so finishing at 67% against a 60% target with
+   the hold streak broken by a blackout told the player 67% was short of 60%. */
+console.log('\nThe ending explains itself:');
+{
+  const S = api.newState('reno');
+  api.S = S;
+  S.dev.noBankrupt = true;
+  const target = S.city.year_target;
+  S.year = target; S.time = target * api.YEAR_SECONDS - 0.001;
+  // past the target, but the streak was broken along the way
+  S.yrGen = 1e6; S.yrRenew = 0.9e6; S.targetHeldYears = 1; S.blackoutYear = 0;
+  api.update(0.01);
+  check('beating the target but missing the hold says so',
+    /held it cleanly for only/.test(S.endMsg || ''), S.endMsg || '(no ending)');
 }
 
 /* ---- 5. a win must actually be reachable ----

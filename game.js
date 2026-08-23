@@ -1456,9 +1456,20 @@ function update(dt){
       S.won=true; return gameOver(true, S.city.win);
     }
     if(!S.won && finished>=S.city.year_target){
-      return gameOver(false,
-        `DEADLINE MISSED: ${S.city.name} averaged ${Math.round((S.yearRenewShare!=null?S.yearRenewShare:S.renewPct)*100)}% renewable by `
-        + `Year ${S.city.year_target} — short of the ${Math.round(S.city.target*100)}% target.`);
+      /* Say which of the two ways you lost.
+
+         This was one hardcoded sentence -- "short of the N% target" -- printed
+         whatever the numbers were. Finish on 67% against a 60% target with the
+         hold streak broken by a blackout and the game told you 67% was short of
+         60%, which reads as the game failing to count rather than as you having
+         missed a rule it never mentioned. */
+      const got = Math.round(shareOr(S.renewPct)*100), need = Math.round(S.city.target*100);
+      return gameOver(false, got >= need
+        ? `DEADLINE MISSED: ${S.city.name} reached ${got}% renewable — past the ${need}% target — `
+          + `but held it cleanly for only ${S.targetHeldYears} of the ${WIN_HOLD_YEARS} years required. `
+          + `Blackouts reset the streak.`
+        : `DEADLINE MISSED: ${S.city.name} averaged ${got}% renewable by `
+          + `Year ${S.city.year_target} — short of the ${need}% target.`);
     }
   }
 }
@@ -1693,6 +1704,8 @@ function gameOver(win, msg, force){
      overlay itself. */
   if(S.city.sandbox && !force) return;
   S.over=true; S.paused=true;
+  S.endMsg = msg || '';        // kept on the state so a test can read the ending
+
   clearSave();                 // a finished campaign should not be resumable
   const box=document.getElementById('end-overlay');
   const title=document.getElementById('end-title');
@@ -1788,6 +1801,7 @@ function tryPlace(tile){
   if(co2cut>0) m += ` Could displace ~${fmtTons(co2cut)} CO₂/yr (≈${fmtCars(co2cut/4.6)}).`;
   log(m, 'good');
   refreshBuildMenu();
+  saveSoon();
 }
 function tryDemolish(tile){
   let b=tile.building;
@@ -1822,6 +1836,7 @@ function tryDemolish(tile){
   recalcGeneration(S);
   if(isPlant) log(`${def.name} demolished (−${fmtMoney(cost)} decommissioning).`, 'warn');
   refreshBuildMenu();
+  saveSoon();
 }
 
 /* ============================== SAVE / LOAD =============================
@@ -1885,7 +1900,19 @@ function serializeState(s){
   };
 }
 
+/* Autosave runs at the year boundary, which is up to a minute of play away.
+   Anything the player deliberately DID -- moved the rate, passed a policy, put
+   up or pulled down a plant -- is saved immediately as well, debounced so that
+   dragging the price slider does not write on every pixel. Losing a rate change
+   to a reload is a small betrayal and an avoidable one. */
+let _saveTimer = null;
+function saveSoon(){
+  if(!S || S.over) return;
+  clearTimeout(_saveTimer);
+  _saveTimer = setTimeout(saveGame, 400);
+}
 function saveGame(){
+  clearTimeout(_saveTimer);
   if(!S || S.over) return;
   try { localStorage.setItem(saveKeyFor(S.city.key), JSON.stringify(serializeState(S))); }
   catch(e){ /* private mode / quota — saving is best-effort */ }
@@ -1993,6 +2020,7 @@ function passPolicy(pol){
   if(pol.banCoal) S.coalBanned=true;
   log(`Policy passed: ${pol.name}.`, pol.tag==='red'?'warn':'good');
   refreshBuildMenu();
+  saveSoon();
 }
 function recomputePolicyAnnual(s){
   s = s || S;
@@ -2419,9 +2447,12 @@ function updateHUD(){
   document.getElementById('hud-renew-live-fill').style.width=lv+'%';
   // show progress toward the hold requirement, not just the raw target
   const tgt=document.getElementById('hud-target');
+  /* The win is "hold the target for WIN_HOLD_YEARS blackout-free years", and
+     the only place that was ever written down was a source comment. A player
+     who read "60% by Yr 15" and hit 67% had every reason to feel cheated. */
   tgt.textContent = S.targetHeldYears>0
-    ? `held ${S.targetHeldYears}/${WIN_HOLD_YEARS} yrs at ${Math.round(S.city.target*100)}%`
-    : `${Math.round(S.city.target*100)}% by Yr ${S.city.year_target}`;
+    ? `held ${S.targetHeldYears}/${WIN_HOLD_YEARS} clean yrs at ${Math.round(S.city.target*100)}%`
+    : `${Math.round(S.city.target*100)}% by Yr ${S.city.year_target}, held ${WIN_HOLD_YEARS} clean yrs`;
   tgt.style.color = S.targetHeldYears>0 ? 'var(--green)' : '';
   document.getElementById('hud-supply').textContent=fmtMWh(S.gen);
   document.getElementById('hud-demand').textContent=fmtMWh(S.demand);
@@ -2790,7 +2821,8 @@ function setupInput(){
   // price slider
   const slider=document.getElementById('price-slider');
   slider.oninput=()=>{ S.price=+slider.value/100;
-    document.getElementById('price-val').textContent='$'+S.price.toFixed(2); };
+    document.getElementById('price-val').textContent='$'+S.price.toFixed(2);
+    saveSoon(); };
 }
 
 /* ----------------------------- SCREENS --------------------------------- */
@@ -2836,6 +2868,7 @@ function buildCityCards(){
       : `<h3>${c.name}</h3><div class="sub">${c.sub}</div>
       <div class="stat"><span>Start renewable</span><b>${rp}%</b></div>
       <div class="stat"><span>Goal</span><b>${Math.round(c.target*100)}% / Yr ${c.year_target}</b></div>
+      <div class="stat"><span>Hold it</span><b>${WIN_HOLD_YEARS} clean years</b></div>
       <div class="stat"><span>Elec. rate</span><b>$${c.baseline.toFixed(2)}/kWh</b></div>
       <div class="stat"><span>Budget</span><b>$${(c.budget/1e6).toFixed(0)}M</b></div>
       <div class="difficulty">${stars(DIFFICULTY[key].n)} ${DIFFICULTY[key].label}</div>`;
@@ -2896,7 +2929,8 @@ function rawRenewPct(c){
 
 function startGame(key){
   enterGame(newState(key));
-  log(`Welcome to ${S.city.name}. Goal: reach ${Math.round(S.city.target*100)}% renewable by Year ${S.city.year_target}.`,'good');
+  log(`Welcome to ${S.city.name}. Goal: ${Math.round(S.city.target*100)}% renewable by Year ${S.city.year_target} — `
+     +`and hold it for ${WIN_HOLD_YEARS} straight years with no blackouts.`,'good');
 }
 function resumeGame(save){
   enterGame(restoreState(save));
