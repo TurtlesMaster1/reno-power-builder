@@ -369,8 +369,12 @@ body{
 #map.grabbing{ cursor:grabbing; }
 #map-tint{ position:absolute; inset:0; pointer-events:none; z-index:2; }
 
+/* At the top of the map this sat squarely over the event log -- including the
+   message explaining why the click you just made did nothing ("needs 2x2 of
+   open land"), which is the one line you needed to read. It lives at the foot
+   of the map now, where nothing else does. */
 .place-hint{
-  position:absolute; top:12px; left:50%; transform:translateX(-50%);
+  position:absolute; bottom:12px; left:50%; transform:translateX(-50%);
   color:var(--text); background:transparent;
   padding:8px 14px; font-size:24px;
   pointer-events:none; z-index:5; white-space:nowrap;
@@ -399,6 +403,7 @@ body{
   position:absolute; top:12px; right:12px; width:300px; display:flex;
   flex-direction:column; gap:6px; pointer-events:none; z-index:4;
 }
+.log-x{ color:var(--amber-deep); }
 .log-item{
   background:transparent; color:var(--text-2);
   padding:8px 10px; font-size:12px; line-height:1.5;
@@ -466,6 +471,10 @@ body{
   /* min-height:0 as well as min-width:0 -- without it a flex child refuses to
      shrink below its content and the wrapped policy grid simply grew the bar
      instead of scrolling inside it */
+  /* Snap, so the strip always rests on a card boundary. Coming to a stop with
+     the fourth card sliced down the middle reads as a rendering fault rather
+     than as "there is more over here". */
+  scroll-snap-type:x proximity;
   flex:1 1 0; min-width:0; min-height:0; display:flex; gap:10px;
   overflow-x:auto; overflow-y:auto;
   align-items:stretch; padding-bottom:2px; scrollbar-width:thin;
@@ -479,9 +488,13 @@ body{
    back into a page you can scan, and the wheel works because the overflow is
    now on the axis the wheel drives. */
 .build-items.policies{
-  flex-wrap:wrap; align-content:flex-start; align-items:flex-start;
+  flex-wrap:wrap; align-content:flex-start; align-items:stretch;
   overflow-x:hidden; overflow-y:auto; row-gap:10px; column-gap:8px;
 }
+/* Passing a policy collapses its card to a "Active" line, which left the rows
+   ragged and the grid full of holes. A fixed row height keeps the grid a grid
+   whatever mix of passed and unpassed cards a run happens to have. */
+.build-items.policies .policy-card{ height:222px; }
 /* ...and the bar grows while that tab is open, so two full rows are on screen
    at once. Reading the policy list is a different activity from placing a
    plant, so borrowing the map for it is the right trade; game.js calls resize()
@@ -493,7 +506,7 @@ body.policies-open{ --buildbar-h:470px; }
 .build-items::-webkit-scrollbar-track{ background:#22331f; }
 
 .build-card{
-  width:186px; flex:none; background:transparent;
+  width:186px; flex:none; background:transparent; scroll-snap-align:start;
   padding:10px; cursor:pointer; display:flex; flex-direction:column; gap:2px;
   text-align:left; color:inherit; font:inherit; font-size:12px;
   /* the card carries six lines now (price and rate, output and footprint,

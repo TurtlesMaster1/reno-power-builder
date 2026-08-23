@@ -40,6 +40,9 @@ const REVENUE_MARGIN = 1.45;
    centre signs a lease, and growth -- which is the engine the whole economy
    runs on -- stalls until you fix whatever is making people angry. */
 const MORALE_STALL = 35;
+
+// Where morale settles for a city with nothing to complain about.
+const MORALE_CONTENT = 76;
 const REVENUE_FLOOR  = 2e6;
 
 // Consecutive blackout-free years the renewable target must be held to win.
@@ -71,12 +74,12 @@ const PLANTS = {
   solar:    { name:'Solar Farm',     cat:'renewable', build:26e6, cap:1_750_000, op:0.5e6, fuel:0, co2:0, size:2, h:30,  color:'#3a6ea5', solar:true,  blurb:'Cheap daytime bulk. Produces nothing after dusk.', tiles:['desert','grass','industrial','suburban','urban-medium'] },
   rooftop:  { name:'Rooftop Solar',  cat:'renewable', build:5e6,  cap:350_000,   op:0.1e6, fuel:0, co2:0, size:1, h:30,  color:'#4f86c6', solar:true,  upgrade:true, blurb:'Daytime output that uses no land at all.' },
   wind:     { name:'Wind Farm',      cat:'renewable', build:22e6, cap:1_050_000, op:0.8e6, fuel:0, co2:0, size:1, h:150, color:'#dfe7f0', wind:true,   blurb:'Freshens after dark. The natural partner to solar.', tiles:['mountain','grass','industrial','desert'] },
-  geothermal:{name:'Geothermal',     cat:'renewable', build:30e6, cap:1_400_000, op:1.0e6, fuel:0, co2:0, size:1, h:70,  color:'#7d9c6b', firm:true, blurb:'Clean baseload. The same output at 3am as at noon.', tiles:['industrial','grass','mountain','desert'] },
+  geothermal:{name:'Geothermal',     cat:'renewable', build:30e6, cap:1_400_000, op:1.0e6, fuel:0, co2:0, size:1, h:70,  color:'#7d9c6b', firm:true, blurb:'No fuel, no weather, no fuss. Expensive to sink the wells.', tiles:['industrial','grass','mountain','desert'] },
   battery:  { name:'Battery Storage',cat:'renewable', build:15e6, cap:0,         op:0.3e6, fuel:0, co2:0, size:1, h:48,  color:'#caa64a', store:1_200_000, blurb:'Banks the midday surplus and spends it overnight.', tiles:['industrial','grass','suburban','urban-medium'] },
-  hydro:    { name:'Micro-Hydro',    cat:'renewable', build:16e6, cap:700_000,   op:0.35e6,fuel:0, co2:0, size:1, h:40,  color:'#3f8fb0', water:true, firm:true, blurb:'Cheap and firm, but only as much river as the map has.', tiles:['water'] },
-  nuclear:  { name:'Nuclear',        cat:'renewable', build:120e6,cap:8_000_000, op:5e6,   fuel:0, co2:0, size:3, h:150, color:'#9fb0c4', locked:true, firm:true, blurb:'Enormous firm output. Needs a policy fight and 3x3 of land.', tiles:['industrial','grass'] },
+  hydro:    { name:'Micro-Hydro',    cat:'renewable', build:16e6, cap:700_000,   op:0.35e6,fuel:0, co2:0, size:1, h:40,  color:'#3f8fb0', water:true, firm:true, blurb:'Cheapest clean power on the board — if you have the river for it.', tiles:['water'] },
+  nuclear:  { name:'Nuclear',        cat:'renewable', build:120e6,cap:8_000_000, op:5e6,   fuel:0, co2:0, size:3, h:150, color:'#9fb0c4', locked:true, firm:true, blurb:'One plant can carry a whole city. Needs a policy fight and 3x3 of land.', tiles:['industrial','grass'] },
 
-  gas:      { name:'Natural Gas',    cat:'fossil', build:30e6, cap:6_400_000, op:1e6,  fuel:14e6, co2:2_624_000, size:2, h:100, color:'#8a93a3', firm:true, blurb:'Cheap to build, expensive to run, on whenever you need it.', tiles:['industrial','grass'] },
+  gas:      { name:'Natural Gas',    cat:'fossil', build:30e6, cap:6_400_000, op:1e6,  fuel:14e6, co2:2_624_000, size:2, h:100, color:'#8a93a3', firm:true, blurb:'Cheap to build and expensive to run. The default answer to a shortfall.', tiles:['industrial','grass'] },
   peaker:   { name:'Peaker Gas',     cat:'fossil', build:15e6, cap:1_500_000, op:0.5e6,fuel:5e6,  co2:615_000,   size:1, h:90,  color:'#9aa0ab', firm:true, blurb:'A small, quick patch for a nightly shortfall.', tiles:['industrial','grass'] },
   coal:     { name:'Coal',           cat:'fossil', build:20e6, cap:3_500_000, op:1e6,  fuel:7e6,  co2:3_185_000, size:2, h:120, color:'#5c5c63', smoke:true, firm:true, blurb:'The dirtiest megawatt on the board, and it poisons the land downwind.', tiles:['industrial','grass'] },
   oil:      { name:'Oil / Diesel',   cat:'fossil', build:10e6, cap:800_000,   op:0.5e6,fuel:5e6,  co2:680_000,   size:1, h:80,  color:'#6e5a4a', firm:true, blurb:'The cheapest thing you can put up in a hurry. Nothing else to like.', tiles:['industrial','grass'] },
@@ -600,7 +603,14 @@ function buildMap(s){
 function buildable(tile, p){
   if(tile.occupied || tile.building) return false;
   if(p.water) return tile.type==='water';   // water plants (hydro) need water
-  return tile.type!=='water';               // everything else: any land tile
+  if(tile.type==='water') return false;
+  /* Not on the road. The growth model has always respected this -- offStreet()
+     keeps every building the city puts up off the lattice -- but the PLAYER's
+     placement never checked it, so you could drop a wind farm in the middle of
+     a carriageway. The hover panel even said you couldn't ("Nothing is ever
+     built on one"), which made it a rule the game stated, enforced against
+     itself, and then let you break. */
+  return !tile.street;
 }
 function footprintFree(s, col, row, size, p){
   for(let dr=0;dr<size;dr++)for(let dc=0;dc<size;dc++){
@@ -608,6 +618,7 @@ function footprintFree(s, col, row, size, p){
     if(!t) return false;
     if(dr===0&&dc===0){ if(!buildable(t,p)) return false; }
     else if(t.occupied||t.building||t.type==='water') return false;
+    else if(t.street && !p.water) return false;   // no part of it on the road
   }
   return true;
 }
@@ -1157,6 +1168,16 @@ function screenToTile(mx, my){
    to be recomputed when these numbers move - the mean is
    (DAY_END - DAY_START) - (DAWN + DUSK)/2. */
 const DAY_START = 0.04, DAY_END = 0.72, DAWN = 0.10, DUSK = 0.10;
+
+/* Where in the day/night cycle a new year begins.
+
+   It began at zero, which is midnight: the first thing a new player saw was a
+   black board, a solar readout of nothing, and a renewable figure that
+   disagreed with the city card they had just clicked. Offsetting the clock --
+   rather than starting the simulation part-way through a year -- keeps every
+   year a full year long and simply opens the game in the morning light. */
+const DAY_PHASE = 0.20;
+function yearPhase(s){ return (((s || S).time / YEAR_SECONDS) + DAY_PHASE) % 1; }
 function dayAmount(t){
   if(t <= DAY_START || t >= DAY_END) return 0;
   if(t < DAY_START + DAWN) return (t - DAY_START) / DAWN;
@@ -1191,7 +1212,7 @@ function windProfile(t){
   return 1 + WIND_SWING * Math.cos(2 * Math.PI * (t - solarNoon - 0.5));
 }
 function recalcGeneration(s, tOverride){
-  const t = tOverride!=null ? tOverride : (s.time/YEAR_SECONDS)%1;
+  const t = tOverride!=null ? tOverride : yearPhase(s);
   const solarMult = getSolarMult(t) * s.city.solarMult;
   let gen=0, renew=0, clean=0, co2=0, battery=0;
   /* Per-source breakdown, accumulated in the same pass that sums the total.
@@ -1573,14 +1594,28 @@ function updateMorale(outage){
   const dOut  = -Math.min(1, outage || 0) * 14;   // a year fully dark costs 14
   const dSmog = -(S.smogExposure || 0) * 24;      // 0..1, see the pollution model
 
-  let d = dPrice + dOut + dSmog;
+  /* A gentle pull back toward contentment. Without it, a city with the rate at
+     baseline, no blackouts and no smog scored exactly zero and the meter sat
+     frozen on its starting value for the entire campaign -- which reads as a
+     dial that is not wired to anything. It also means fixing a problem earns
+     the goodwill back over a few years instead of the damage being permanent. */
+  const dDrift = (MORALE_CONTENT - S.morale) * 0.07;
+
+  let d = dPrice + dOut + dSmog + dDrift;
   if(S.moraleBuffer && d < 0) d *= 0.5;           // Rate Assistance softens it
   S.morale = clamp(S.morale + d, 0, 100);
 
-  // the dominant negative pressure, for the HUD
+  /* What to name in the top bar. Only ever name a pressure that is actually
+     driving the number: reporting the worst grievance while morale is RISING
+     produced "smog" next to an up arrow, and reporting "cheap power" for what
+     was really the contentment drift credited the rate slider for something it
+     had not done. */
   const worst = [['prices', dPrice], ['blackouts', dOut], ['smog', dSmog]]
     .filter(x => x[1] < -0.15).sort((a,b) => a[1]-b[1])[0];
-  S.moraleWhy = d >= 0.15 ? 'cheap power' : worst ? worst[0] : null;
+  S.moraleWhy = Math.abs(d) < 0.25 ? null
+              : d < 0 ? (worst ? worst[0] : null)
+              : dPrice > 0.15 ? 'cheap power'
+              : 'recovering';
   S.moraleTrend = d;
 
   if(S.morale<=0) gameOver(false,"MORALE COLLAPSE: residents left in droves and the city emptied out.");
@@ -1659,7 +1694,7 @@ function tryUpgradeRooftop(tile, p){
   b.rooftop = true;
   R3D.refreshBuilding(S, b);
   recalcGeneration(S);
-  log(`${p.name} installed (−${fmtMoney(p.build)}). +${fmtMWh(p.cap)} sun-dependent capacity.`, 'good');
+  log(`${p.name} installed (−${fmtMoney(p.build)}). +${fmtMWh(deliveredMWh(p, S.city))}/yr delivered.`, 'good');
   refreshBuildMenu();
 }
 function tryPlace(tile){
@@ -1678,9 +1713,16 @@ function tryPlace(tile){
   if(!S.dev.freeBuild) S.budget -= p.build;
   placeBuildingObj(S, tile.col, tile.row, 'plant', key);
   recalcGeneration(S);
-  const co2cut = p.co2===0 && p.cap>0 ? p.cap*0.41 : 0;
-  let m = `${p.name} built (−${fmtMoney(p.build)}). +${fmtMWh(p.cap)} capacity.`;
-  if(co2cut>0) m += ` Could displace ~${fmtTons(co2cut)} CO₂/yr (≈${Math.round(co2cut/4.6).toLocaleString()} cars).`;
+  /* Quote what the CARD quoted. The log used to report nameplate capacity
+     while the card two inches below it reported delivered energy, so buying a
+     solar farm advertised at "1.2M MWh/yr delivered" produced a receipt for
+     "+1.8M MWh capacity" and no way to tell which number was the lie. */
+  const delivered = deliveredMWh(p, S.city);
+  const co2cut = p.co2===0 && delivered>0 ? delivered*0.41 : 0;
+  let m = `${p.name} built (−${fmtMoney(p.build)}). +${fmtMWh(delivered)}/yr delivered.`;
+  // rounded to two figures: "155,978 cars" is a made-up precision on an
+  // estimate built out of two rules of thumb
+  if(co2cut>0) m += ` Could displace ~${fmtTons(co2cut)} CO₂/yr (≈${fmtCars(co2cut/4.6)}).`;
   log(m, 'good');
   refreshBuildMenu();
 }
@@ -1834,7 +1876,7 @@ function recomputePolicyAnnual(s){
    All drawing happens in renderer3d.js (Three.js). Here we only feed it the
    hover/placement highlight and the time-of-day, then hand off the frame. */
 function render(dt){
-  const t=(S.time/YEAR_SECONDS)%1;
+  const t=yearPhase(S);
   if(S.hover && S.placeMode && PLANTS[S.placeMode]){
     const p=PLANTS[S.placeMode];
     const hb = p.upgrade ? houseAt(S.hover) : null;
@@ -1869,7 +1911,7 @@ function liveOutput(b){
   const p = b.plant && PLANTS[b.plant];
   if(!p || p.store) return 0;
   let out = b.cap;
-  const t = (S.time/YEAR_SECONDS)%1;
+  const t = yearPhase(S);
   if(p.solar) out *= getSolarMult(t) * S.city.solarMult;
   else if(p.wind) out *= S.city.windMult * windProfile(t);
   return out;
@@ -1990,11 +2032,33 @@ function updateInspect(){
   // keep it inside the map: flip to the other side of the cursor near an edge
   const wrap = el.parentElement.getBoundingClientRect();
   const w = el.offsetWidth, h = el.offsetHeight, PAD = 8, OFF = 16;
+  /* The placement hint sits at the foot of the map, so while it is up the
+     tooltip has to flip above the cursor sooner -- otherwise the panel
+     explaining the tile lands on top of the bar explaining the mode. */
+  const hint = document.getElementById('place-hint');
+  const floorPad = hint.classList.contains('hidden') ? PAD : hint.offsetHeight + 20;
   let x = S.hoverPx.x + OFF, y = S.hoverPx.y + OFF;
   if(x + w + PAD > wrap.width)  x = S.hoverPx.x - w - OFF;
-  if(y + h + PAD > wrap.height) y = S.hoverPx.y - h - OFF;
+  if(y + h + floorPad > wrap.height) y = S.hoverPx.y - h - OFF;
   el.style.left = Math.max(PAD, x)+'px';
   el.style.top  = Math.max(PAD, y)+'px';
+}
+
+/* Repaint the enabled/disabled state of the build cards without rebuilding
+   them. Called from updateHUD, which runs every frame: rebuilding the DOM at
+   that rate would throw away scroll position and hover state sixty times a
+   second, but a class toggle on seven elements costs nothing. */
+function syncAffordability(){
+  const wrap = document.getElementById('build-items');
+  if(!wrap || S.tab==='policies' || S.tab==='demolish') return;
+  for(const card of wrap.children){
+    const key = card.dataset.plant;
+    if(!key) continue;
+    const p = PLANTS[key];
+    const locked = p.locked && !S.nuclearUnlocked;
+    const bad = locked || (S.budget < p.build && !S.dev.freeBuild);
+    if(card.classList.contains('disabled') !== bad) card.classList.toggle('disabled', bad);
+  }
 }
 
 /* ----------------------------- MINIMAP --------------------------------- */
@@ -2032,6 +2096,11 @@ function fmtMWh(v){ // v in MWh/yr
   return Math.round(v)+' MWh';
 }
 function fmtTons(v){ if(v>=1e6) return (v/1e6).toFixed(1)+'M t'; return (v/1e3).toFixed(0)+'k t'; }
+function fmtCars(n){
+  if(n>=1e6) return (n/1e6).toFixed(1)+'M cars';
+  if(n>=1e3) return Math.round(n/1e3)+'k cars';
+  return Math.round(n)+' cars';
+}
 function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
 
 /* Colours for the generation mix. Deliberately NOT the PLANTS[].color values —
@@ -2135,13 +2204,19 @@ function phaseOfDay(t){
 }
 function ytdRenewShare(){
   if(S.yrHours > 0.04 && S.yrGen > 0) return S.yrRenew/S.yrGen;
-  return S.renewPct;
+  /* Before the year has enough hours in it to average, fall back to the share
+     across a WHOLE day -- the figure the city card quotes -- not to whatever
+     the meter reads at this instant. Reno's card promised 35% and the sidebar
+     said 25% the moment you arrived, because the instant in question was
+     midnight and the city is a quarter solar. */
+  return S.renewStart != null ? S.renewStart : S.renewPct;
 }
 
 function updateHUD(){
   document.getElementById('hud-year').textContent=S.year;
   document.getElementById('hud-budget').textContent = S.city.sandbox ? '∞' : fmtMoney(S.budget);
   document.getElementById('hud-budget').style.color = S.budget<0?'var(--red)':'';
+  syncAffordability();     // a card must never claim you cannot afford it
   { const el = document.getElementById('hud-budget-rate');
     const r = S.netRate || 0;
     // annualised, because that is the unit every cost in the game is quoted in
@@ -2199,7 +2274,7 @@ function updateHUD(){
   me.style.color = margin>=0?'var(--green)':'var(--red)';
   document.getElementById('hud-co2').textContent=fmtTons(S.co2);
   // day/night dial: position in the year IS position in the day
-  { const t=(S.time/YEAR_SECONDS)%1;
+  { const t=yearPhase(S);
     document.getElementById('hud-clock-mark').style.left=(t*100).toFixed(1)+'%';
     document.getElementById('hud-clock-label').textContent = phaseOfDay(t); }
   // battery state-of-charge meter (only when storage is built)
@@ -2216,10 +2291,18 @@ function updateHUD(){
 
 let _logId=0;
 function log(msg, cls){
-  S.log.unshift({msg,cls,id:_logId++});
-  if(S.log.length>5) S.log.pop();
+  /* Repeats collapse into a count. Clicking a plant you cannot afford three
+     times used to push three identical lines, which buried the year summary
+     under its own error message. */
+  const head = S.log[0];
+  if(head && head.msg === msg){ head.n = (head.n || 1) + 1; }
+  else {
+    S.log.unshift({msg,cls,id:_logId++});
+    if(S.log.length>5) S.log.pop();
+  }
   const el=document.getElementById('event-log');
-  el.innerHTML=S.log.map(l=>`<div class="log-item frame-panel ${l.cls||''}">${l.msg}</div>`).join('');
+  el.innerHTML=S.log.map(l=>`<div class="log-item frame-panel ${l.cls||''}">${l.msg}`
+    + (l.n>1?` <b class="log-x">x${l.n}</b>`:'') + `</div>`).join('');
 }
 
 /* ----------------------------- BUILD MENU ------------------------------ */
@@ -2275,9 +2358,17 @@ function refreshBuildMenu(){
       <div class="bc-line">${cost2}</div>
       ${p.blurb?`<div class="bc-desc">${p.blurb}</div>`:''}`;
     // A locked card used to be a dead click with no explanation. Say why.
+    /* Affordability is re-read at CLICK time, not captured when the card was
+       drawn. Money accrues every frame now, so a card built while you were
+       broke stayed dead for the rest of the game -- I played to year seven with
+       $338M in the bank and a greyed-out $26M solar farm that refused to be
+       selected. syncAffordability() below keeps the LOOK in step; this keeps
+       the behaviour in step. */
+    card.dataset.plant = key;
     card.onclick=()=>{
       if(locked){ log(`${p.name} is locked — pass the Nuclear Approval policy to unlock it.`,'warn'); return; }
-      if(cantAfford){ log(`${p.name} costs ${fmtMoney(p.build)}; you have ${fmtMoney(S.budget)}.`,'bad'); return; }
+      if(S.budget < p.build && !S.dev.freeBuild){
+        log(`${p.name} costs ${fmtMoney(p.build)}; you have ${fmtMoney(S.budget)}.`,'bad'); return; }
       S.placeMode = S.placeMode===key?null:key; updatePlaceHint(); refreshBuildMenu();
     };
     card.title = locked ? `Locked — pass the Nuclear Approval policy first`
@@ -2817,8 +2908,10 @@ function wireDevPanel(p){
   mor.oninput=()=>need(()=>{ S.morale=+mor.value; document.getElementById('dev-morale-val').textContent=Math.round(mor.value)+'%'; });
   const tod=p.querySelector('#dev-tod');
   tod.oninput=()=>need(()=>{
+    // the slider is time of DAY, and the clock is offset from the year by
+    // DAY_PHASE, so the offset has to come back out when writing it
     const frac=(+tod.value)/100;
-    S.time=(S.year-1)*YEAR_SECONDS + frac*YEAR_SECONDS;
+    S.time=(S.year-1)*YEAR_SECONDS + (((frac - DAY_PHASE) % 1 + 1) % 1)*YEAR_SECONDS;
     document.getElementById('dev-tod-val').textContent=Math.round(frac*100)+'%';
   });
 
@@ -2838,7 +2931,7 @@ function devSync(){
   document.getElementById('dev-dc-val').textContent=S.dcRate.toFixed(3);
   document.getElementById('dev-morale').value=S.morale;
   document.getElementById('dev-morale-val').textContent=Math.round(S.morale)+'%';
-  const frac=(S.time/YEAR_SECONDS)%1;
+  const frac=yearPhase(S);
   document.getElementById('dev-tod').value=Math.round(frac*100);
   document.getElementById('dev-tod-val').textContent=Math.round(frac*100)+'%';
   document.getElementById('dev-nuke').checked=!!S.nuclearUnlocked;
@@ -2850,7 +2943,7 @@ function devTick(){
   if(!devOpen || !S) return;
   document.getElementById('dev-money').textContent=fmtMoney(S.budget);
   if(document.activeElement!==document.getElementById('dev-tod')){
-    const frac=(S.time/YEAR_SECONDS)%1;
+    const frac=yearPhase(S);
     document.getElementById('dev-tod').value=Math.round(frac*100);
     document.getElementById('dev-tod-val').textContent=Math.round(frac*100)+'%';
   }

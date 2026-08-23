@@ -2092,8 +2092,14 @@ const R3D = (() => {
     if (t > D.end - D.dusk) return (D.end - t) / D.dusk;
     return 1;
   }
+  /* Dawn and dusk came out as sludge. The sky was night-blue lerped toward day
+     by the light level and THEN toward warm -- so at sunrise, when the light
+     level is near zero, the warm tint was being mixed into near-black and the
+     result was mud rather than a sunrise. The warm colour is lifted and the
+     mix now runs the other way at low light: the horizon colour leads and the
+     night is what fades out of it. */
   const SKY_NIGHT = new THREE.Color('#0b1026'), SKY_DAY = new THREE.Color('#a8cdef'),
-    SKY_WARM = new THREE.Color('#e8915a');
+    SKY_WARM = new THREE.Color('#f0a463');
   const SUN_WARM = new THREE.Color('#ffd9a0'), SUN_WHITE = new THREE.Color('#fff7e8');
   const _sky = new THREE.Color();
   /* Fit the shadow frustum to what is actually built.
@@ -2128,7 +2134,9 @@ const R3D = (() => {
     // hard-coded times that silently detach the moment the day gets longer
     const warm = Math.exp(-Math.pow((t - (D.start + D.dawn * 0.6)) / 0.045, 2))
                + Math.exp(-Math.pow((t - (D.end - D.dusk * 0.6)) / 0.045, 2));
-    _sky.copy(SKY_NIGHT).lerp(SKY_DAY, day).lerp(SKY_WARM, Math.min(1, warm) * 0.45);
+    const w = Math.min(1, warm);
+    // the golden band is a floor on brightness, not a tint over darkness
+    _sky.copy(SKY_NIGHT).lerp(SKY_DAY, Math.max(day, w * 0.55)).lerp(SKY_WARM, w * 0.72);
     scene.background.copy(_sky);
 
     const p = Math.min(1, Math.max(0, (t - D.start) / (D.end - D.start)));

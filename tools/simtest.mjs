@@ -477,6 +477,35 @@ console.log('\nThe town grows into something believable:');
     `two passes: ${after.home} homes, ${after.townhouse} townhouses, ${after.apartment} flats`);
 }
 
+/* ---- 4e. the road grid is not buildable ----
+   The growth model always respected this; the player's placement never checked
+   it, so you could drop a wind farm in the middle of a carriageway -- while the
+   hover panel was telling you nothing is ever built on a street. */
+console.log('\nNothing gets built on the road:');
+{
+  const S = api.newState('reno');
+  api.S = S;
+  let street = null;
+  for (let r = 2; r < 38 && !street; r++) for (let c = 2; c < 38; c++) {
+    const t = S.tiles[r][c];
+    if (t.street && t.type !== 'water' && !t.occupied) { street = t; break; }
+  }
+  check('a street tile exists to test against', !!street);
+  check('a plant will not fit on a street tile',
+    !api.footprintFree(S, street.col, street.row, 1, api.PLANTS.geothermal),
+    `tile ${street.col},${street.row}`);
+  check('nor will a footprint that merely overlaps one', (() => {
+    // walk left until the 2x2 starting here would cover the street tile
+    const c = street.col - 1, r = street.row;
+    if (c < 0) return true;
+    return !api.footprintFree(S, c, r, 2, api.PLANTS.solar);
+  })(), 'a 2x2 straddling the kerb');
+  check('and no city starts with one already there',
+    S.buildings.every(b => b.plant === 'hydro' || !S.tiles[b.row][b.col].street),
+    S.buildings.filter(b => b.plant !== 'hydro' && S.tiles[b.row][b.col].street)
+      .map(b => b.plant || b.kind).join(', ') || 'none');
+}
+
 /* ---- 5. a win must actually be reachable ----
    Build out renewables with an unlimited budget and confirm the win fires. */
 console.log('\nWin reachability (sandbox budget):');
