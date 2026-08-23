@@ -27,6 +27,7 @@ const R3D = (() => {
   // Road network: the candidate lattice tiles, which of them are currently
   // paved, and a dirty flag so a burst of addBuilding() calls repaves once.
   let roadTiles = null, roadMeshes = null, roadPaved = null, roadsDirty = false;
+  let bridgeTiles = null, bridgeMeshes = null;
   let recs = [];                    // building records {b, group, winMats, puffs, rotor, nb}
   let recByBuilding = new Map();
   let animTime = 0;                 // accumulated *game* time for animations
@@ -673,29 +674,57 @@ const R3D = (() => {
     rec.winMats.push(win);
   }
 
+  /* THE SCHOOL.
+
+     This was a 1.9-wide, 1.7-tall civic hall with a bell turret and a clock
+     face -- five times the height of the houses around it, so a neighbourhood
+     with one in it read as a village clustered around a cathedral. Schools are
+     not shaped like that. They are LOW and LONG: two storeys of classrooms in a
+     flat-roofed bar, a taller gym stuck on the back, a canopy over the doors,
+     and more asphalt than building. The whole thing now tops out at 0.66, about
+     a storey above the detached houses it sits among, and most of its 2x2 plot
+     is yard. */
   function b_civic(rec, seed) {
-    const wall = mat(['#c58c5c', '#cbb489', '#b5705a'][seed % 3]),
+    const wall = mat(['#d9c9a8', '#cdd3cb', '#dcc6ab'][seed % 3]),
+      brick = mat(['#a8654a', '#96634c', '#b07a52'][seed % 3], { rough: 0.85 }),
       trim = mat('#efe6d2', { rough: 0.7 }),
-      roofm = mat(seed % 2 ? '#6e5a52' : '#5d6672'),
-      door = mat('#5f4530'),
-      win = mat('#e8d889', { emit: '#ffd978', emitStr: 0.05, unique: true }),
-      clockm = mat('#f4ecd8', { emit: '#ffd978', emitStr: 0.05, unique: true });
-    box([0, -0.01, 0.05], [1.90, 1.80, 0.10], trim);              // stone plinth, runs out under the porch
-    box([0, 0.16, 0.56], [1.76, 1.26, 0.92], wall);               // two storeys, eaves at 1.02
-    prism([0, 0.16, 1.02], [1.38, 1.84, 0.28], roofm, [0, 0, 90]);  // z-rot puts the ridge along x
-    for (const z of [0.42, 0.79]) {
-      for (const wx of [-0.75, -0.50, 0.50, 0.75])
-        box([wx, -0.478, z], [0.17, 0.02, 0.28], win);
-      box([0.888, 0.16, z], [0.02, 0.22, 0.28], win);
-    }
-    box([0, -0.478, 0.24], [0.26, 0.02, 0.28], door);
-    for (const cx of [-0.32, -0.14, 0.14, 0.32])
-      cyl([cx, -0.70, 0.41], 0.038, 0.62, trim, null, true);
-    box([0, -0.62, 0.765], [0.86, 0.42, 0.09], trim);             // porch entablature
-    box([0, 0.16, 1.41], [0.26, 0.26, 0.34], trim);               // bell turret straddling the ridge
-    cyl([0, 0.025, 1.46], 0.085, 0.02, clockm, [90, 0, 0], true);
-    prism([0, 0.16, 1.58], [0.32, 0.32, 0.16], roofm);
-    rec.winMats.push(win, clockm);
+      roofm = mat('#6b6f70', { rough: 0.95 }),
+      yard = mat('#7d8a80', { rough: 1.0 }),
+      paint = mat('#e8e2cc', { rough: 0.9 }),
+      door = mat('#3f5a68'),
+      win = mat('#cfe0e8', { emit: '#ffd978', emitStr: 0.05, unique: true });
+
+    box([0, 0, 0.012], [1.92, 1.92, 0.024], yard);                  // the playground it mostly is
+    // a hoop's worth of court markings, so the yard is not a blank slab
+    for (const y of [-0.62, -0.16])
+      box([0.52, y, 0.026], [0.62, 0.02, 0.006], paint);
+    box([0.21, -0.39, 0.026], [0.02, 0.48, 0.006], paint);
+
+    // classroom bar: two storeys, flat roof, running the width of the plot
+    box([-0.06, 0.44, 0.31], [1.66, 0.70, 0.62], wall);
+    box([-0.06, 0.44, 0.645], [1.72, 0.76, 0.05], roofm);           // parapet cap
+    box([-0.06, 0.10, 0.31], [1.66, 0.02, 0.62], brick);            // brick facing on the front
+    for (const z of [0.19, 0.45])                                   // two storeys of windows
+      for (const wx of [-0.74, -0.50, -0.26, 0.22, 0.46, 0.70])
+        box([wx, 0.088, z], [0.17, 0.02, 0.17], win);
+
+    // gym: shorter span, taller room, tucked behind the classrooms
+    box([0.46, -0.30, 0.27], [0.78, 0.78, 0.54], brick);
+    box([0.46, -0.30, 0.565], [0.84, 0.84, 0.05], roofm);
+    box([0.46, -0.685, 0.34], [0.44, 0.02, 0.26], win);             // clerestory strip
+
+    // entrance: a squat porch with a canopy, where the bell tower used to be
+    box([-0.60, -0.02, 0.20], [0.42, 0.26, 0.40], trim);
+    box([-0.60, -0.20, 0.415], [0.52, 0.16, 0.035], roofm);         // canopy
+    box([-0.60, -0.148, 0.11], [0.24, 0.02, 0.22], door);
+    for (const cx of [-0.76, -0.44]) cyl([cx, -0.24, 0.20], 0.022, 0.40, trim, null, true);
+
+    // rooftop plant and a flagpole -- the two things every school roof has
+    box([-0.42, 0.52, 0.70], [0.20, 0.18, 0.06], roofm);
+    box([0.30, 0.52, 0.70], [0.14, 0.14, 0.06], roofm);
+    cyl([-0.86, -0.52, 0.34], 0.018, 0.68, trim, null, true);
+
+    rec.winMats.push(win);
   }
 
   function b_shop(rec, seed) {
@@ -1071,9 +1100,27 @@ const R3D = (() => {
   // around the built-up edge without throwing asphalt across open country.
   const ROAD_REACH = 2;
 
+  /* BRIDGES.
+
+     ROAD_ON has never included water, so every street in the lattice stopped
+     dead at the river bank and picked up again on the far side -- two road
+     networks with a gap between them, in a game whose whole street grid is
+     supposed to read as one town. A water tile is spanned when the run of water
+     it belongs to is bounded by PAVED road on both banks along the same axis:
+     that way a bridge only appears where a road genuinely wanted to cross, and
+     a river running past the edge of an undeveloped block stays a river.
+
+     Deck heights: the water surface sits WATER_DROP below ground, so a deck at
+     BRIDGE_H clears it by about a fifth of a tile, which is enough to read as a
+     span at this camera angle without becoming a viaduct. */
+  const BRIDGE_H = 0.115, BRIDGE_W = 0.88, RAIL_H = 0.105;
+
   function addRoads(tiles, S) {
     const streets = tiles.filter(t => t.street && ROAD_ON.has(t.type));
+    const spans = tiles.filter(t => t.street && t.type === 'water');
     roadTiles = streets; roadPaved = null; roadsDirty = true;
+    bridgeTiles = spans;
+    addBridges(spans);
     if (!streets.length) { roadMeshes = null; return; }
 
     const walkMat = new THREE.MeshStandardMaterial({ color: srgb('#a8a49b'), roughness: 0.95 });
@@ -1095,6 +1142,25 @@ const R3D = (() => {
     updateRoads(S);
   }
 
+  function addBridges(spans) {
+    bridgeMeshes = null;
+    if (!spans.length) return;
+    // the deck is the road, so it is the road's asphalt; the railings are the
+    // pale concrete that makes a bridge read as a bridge from this far up
+    const deckMat = new THREE.MeshStandardMaterial({ color: srgb('#43434a'), roughness: 0.92 });
+    const railMat = new THREE.MeshStandardMaterial({ color: srgb('#cfc6ac'), roughness: 0.85 });
+    const pierMat = new THREE.MeshStandardMaterial({ color: srgb('#6d6459'), roughness: 0.95 });
+    const unit = new THREE.BoxGeometry(1, 1, 1);
+    const deck = new THREE.InstancedMesh(unit, deckMat, spans.length);
+    const rail = new THREE.InstancedMesh(unit, railMat, spans.length * 2);
+    const pier = new THREE.InstancedMesh(unit, pierMat, spans.length * 2);
+    for (const m of [deck, rail, pier]) {
+      m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false;
+      worldGroup.add(m);
+    }
+    bridgeMeshes = { deck, rail, pier };
+  }
+
   /* Recompute which candidate street tiles are paved and rewrite the instance
      matrices in place. Cheap enough to run whenever the building set changes:
      one pass stamping footprints into a proximity grid, one pass over the
@@ -1113,6 +1179,47 @@ const R3D = (() => {
     }
     const served = new Uint8Array(N * N);
     for (const t of roadTiles) if (near[t.row * N + t.col]) served[t.row * N + t.col] = 1;
+
+    /* Bridges, before the roads are drawn: a spanned water tile counts as paved
+       for junction and centre-line purposes, so the road either side of a
+       crossing reads as continuing rather than as two dead ends facing each
+       other across the water. */
+    const spanned = new Uint8Array(N * N);      // 0 none, 1 spans along x, 2 along z
+    if (bridgeTiles && bridgeTiles.length) {
+      const isSpan = new Uint8Array(N * N);
+      for (const t of bridgeTiles) isSpan[t.row * N + t.col] = 1;
+      // horizontal runs: a run of water street tiles with paved road at both ends
+      for (let r = 0; r < N; r++) {
+        let c = 0;
+        while (c < N) {
+          if (!isSpan[r * N + c]) { c++; continue; }
+          let c1 = c;
+          while (c1 + 1 < N && isSpan[r * N + c1 + 1]) c1++;
+          const left = c - 1 >= 0 && served[r * N + c - 1];
+          const right = c1 + 1 < N && served[r * N + c1 + 1];
+          if (left && right) for (let k = c; k <= c1; k++) spanned[r * N + k] = 1;
+          c = c1 + 1;
+        }
+      }
+      for (let c = 0; c < N; c++) {
+        let r = 0;
+        while (r < N) {
+          if (!isSpan[r * N + c]) { r++; continue; }
+          let r1 = r;
+          while (r1 + 1 < N && isSpan[(r1 + 1) * N + c]) r1++;
+          const up = r - 1 >= 0 && served[(r - 1) * N + c];
+          const down = r1 + 1 < N && served[(r1 + 1) * N + c];
+          // a tile already spanning east-west keeps that orientation: a
+          // crossroads in the middle of a river is not a thing worth modelling
+          if (up && down) for (let k = r; k <= r1; k++)
+            if (!spanned[k * N + c]) spanned[k * N + c] = 2;
+          r = r1 + 1;
+        }
+      }
+      drawBridges(spanned, N);
+    }
+
+    for (let i = 0; i < spanned.length; i++) if (spanned[i]) served[i] = 1;
     roadPaved = served;
 
     const walk = roadMeshes.walk, road = roadMeshes.road, mark = roadMeshes.mark;
@@ -1122,7 +1229,10 @@ const R3D = (() => {
     const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
     let mi = 0;
     roadTiles.forEach((t, i) => {
-      if (!paved(t.row, t.col)) { walk.setMatrixAt(i, hidden); road.setMatrixAt(i, hidden); return; }
+      // a bridged water tile is drawn by drawBridges(), not as kerb and asphalt
+      if (!paved(t.row, t.col) || spanned[t.row * N + t.col]) {
+        walk.setMatrixAt(i, hidden); road.setMatrixAt(i, hidden); return;
+      }
       const x = worldX(t.col), z = worldZ(t.row);
       m.compose(v.set(x, KERB_H / 2, z), q.identity(), s3.set(1, 1, 1));
       walk.setMatrixAt(i, m);
@@ -1154,6 +1264,51 @@ const R3D = (() => {
     road.instanceMatrix.needsUpdate = true;
     mark.instanceMatrix.needsUpdate = true;
     roadsDirty = false;
+  }
+
+  /* Deck, two railings and two piers per spanned tile. Orientation comes from
+     the axis the span was found on, applied as a scale swap on one unit box --
+     the same trick the carriageway inset uses -- so a bridge of any length is
+     just its tiles drawn end to end. */
+  function drawBridges(spanned, N) {
+    if (!bridgeMeshes || !bridgeTiles) return;
+    const { deck, rail, pier } = bridgeMeshes;
+    const m = new THREE.Matrix4(), v = new THREE.Vector3(),
+      q = new THREE.Quaternion(), s3 = new THREE.Vector3();
+    const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+    let ri = 0, pi = 0;
+    bridgeTiles.forEach((t, i) => {
+      const dir = spanned[t.row * N + t.col];
+      if (!dir) { deck.setMatrixAt(i, hidden); return; }
+      const x = worldX(t.col), z = worldZ(t.row);
+      const alongX = dir === 1;
+      const dx = alongX ? 1 : BRIDGE_W, dz = alongX ? BRIDGE_W : 1;
+      m.compose(v.set(x, BRIDGE_H, z), q.identity(), s3.set(dx, 0.07, dz));
+      deck.setMatrixAt(i, m);
+
+      const off = BRIDGE_W / 2;
+      for (const sgn of [-1, 1]) {
+        if (alongX) { v.set(x, BRIDGE_H + RAIL_H / 2, z + sgn * off); s3.set(1, RAIL_H, 0.08); }
+        else        { v.set(x + sgn * off, BRIDGE_H + RAIL_H / 2, z); s3.set(0.08, RAIL_H, 1); }
+        m.compose(v, q.identity(), s3);
+        rail.setMatrixAt(ri++, m);
+      }
+      // piers only on every other tile: a pile under every metre of a short
+      // span reads as a wall in the water rather than a bridge
+      const even = ((alongX ? t.col : t.row) & 1) === 0;
+      for (const sgn of [-1, 1]) {
+        if (!even) { pier.setMatrixAt(pi++, hidden); continue; }
+        const px = alongX ? x + sgn * 0.28 : x;
+        const pz = alongX ? z : z + sgn * 0.28;
+        m.compose(v.set(px, BRIDGE_H / 2 - 0.14, pz), q.identity(), s3.set(0.12, 0.42, 0.12));
+        pier.setMatrixAt(pi++, m);
+      }
+    });
+    for (let k = ri; k < rail.count; k++) rail.setMatrixAt(k, hidden);
+    for (let k = pi; k < pier.count; k++) pier.setMatrixAt(k, hidden);
+    deck.instanceMatrix.needsUpdate = true;
+    rail.instanceMatrix.needsUpdate = true;
+    pier.instanceMatrix.needsUpdate = true;
   }
 
   /* --------------------------- wind ------------------------------------
