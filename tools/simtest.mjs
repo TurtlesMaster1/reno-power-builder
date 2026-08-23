@@ -88,6 +88,7 @@ function loadGame() {
       placeBuildingObj, findZonedSpot, bgroupOf, tryPlace, tryDemolish, footprintFree,
       serializeState, restoreState, getSolarMult, windProfile, SOLAR_DUTY,
       DAY_START, DAY_END, updateSmog, smogAt, GRID, densifyCore, RES_KINDS,
+      WIN_HOLD_YEARS, deliveredMWh,
       get S(){ return S; }, set S(v){ S = v; } };
     globalThis.__api.reseed = globalThis.__reseed;
   `, ctx, { filename: 'game.js' });
@@ -504,6 +505,82 @@ console.log('\nNothing gets built on the road:');
     S.buildings.every(b => b.plant === 'hydro' || !S.tiles[b.row][b.col].street),
     S.buildings.filter(b => b.plant !== 'hydro' && S.tiles[b.row][b.col].street)
       .map(b => b.plant || b.kind).join(', ') || 'none');
+}
+
+/* ---- 4f. the deadline means what the card says it means ----
+   Both endings used to be judged against the year that had just STARTED rather
+   than the one yearEnd() had just scored, so completing the final hold during
+   the target year scored the win one frame after the deadline test had begun
+   rejecting it: "60% by Year 15" really meant "hold it through Year 14". */
+console.log('\nThe advertised deadline is the real one:');
+{
+  const S = api.newState('reno');
+  api.S = S;
+  S.dev.noBankrupt = true;
+  const target = S.city.year_target;
+  // stand at the very end of the target year, one hold short of the win
+  S.targetHeldYears = api.WIN_HOLD_YEARS - 1;
+  S.year = target;
+  S.time = target * api.YEAR_SECONDS - 0.001;
+  S.yrGen = 1e6; S.yrRenew = 1e6;        // a perfect final year
+  S.blackoutYear = 0;
+  api.update(0.01);                       // crosses into the next year
+  check('holding the target through the final year still wins',
+    S.won === true, `won=${S.won} over=${S.over} year=${S.year}`);
+}
+{
+  const S = api.newState('reno');
+  api.S = S;
+  S.dev.noBankrupt = true;
+  const target = S.city.year_target;
+  S.targetHeldYears = 0;
+  S.year = target;
+  S.time = target * api.YEAR_SECONDS - 0.001;
+  api.update(0.01);
+  check('and missing it still loses at the same boundary',
+    S.over === true && S.won !== true, `won=${S.won} over=${S.over}`);
+}
+
+/* ---- 4g. a battery is only as clean as what charged it ----
+   Discharge counted as renewable unconditionally, so a gas-fired grid could
+   bank its daytime surplus and launder it into a renewable night. */
+console.log('\nStorage does not launder fossil energy:');
+{
+  const S = api.newState('reno');
+  api.S = S;
+  S.dev.noBankrupt = true; S.budget = 1e12;
+  const p = api.PLANTS.battery;
+  for (let i = 0; i < 3; i++) {
+    const spot = api.findZonedSpot(S, p, api.bgroupOf('plant', 'battery'));
+    if (spot) api.placeBuildingObj(S, spot.col, spot.row, 'plant', 'battery');
+  }
+  const midnight = (((api.DAY_START + api.DAY_END) / 2) + 0.5) % 1;
+
+  // the bank only discharges into a shortfall, so make one
+  api.recalcGeneration(S, midnight);
+  S.demand = S.gen * 1.4;
+  S.batterySoC = 1;
+
+  S.batteryClean = 0;                     // bank filled entirely by fossil
+  api.recalcGeneration(S, midnight);
+  const dirty = S.renewPct;
+
+  S.batteryClean = 1;                     // same bank, filled by renewables
+  api.recalcGeneration(S, midnight);
+  const cleanBank = S.renewPct;
+
+  check('a fossil-charged bank does not count as renewable', cleanBank > dirty + 0.02,
+    `midnight share: fossil-charged ${pct(dirty)}, renewable-charged ${pct(cleanBank)}`);
+}
+
+/* ---- 4h. no starting plant exceeds its own nameplate ---- */
+console.log('\nThe starting fleet is built to spec:');
+for (const key of CITY_KEYS) {
+  const S = api.newState(key);
+  const over = S.buildings.filter(b => b.kind === 'plant' && b.cap > api.PLANTS[b.plant].cap * 1.001)
+    .map(b => `${b.plant} ${(b.cap / api.PLANTS[b.plant].cap * 100).toFixed(0)}%`);
+  check(`${key}: no plant is rated above 100% of its own capacity`, over.length === 0,
+    over.join(', ') || 'all within nameplate');
 }
 
 /* ---- 5. a win must actually be reachable ----

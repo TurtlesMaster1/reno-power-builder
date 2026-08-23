@@ -72,7 +72,16 @@ const RENEW_SOURCES = new Set(['solar','wind','geothermal','hydro','rooftop','mi
    solar $25.6, wind $21.0, geothermal $21.4, hydro $22.9, nuclear $15.0. */
 const PLANTS = {
   solar:    { name:'Solar Farm',     cat:'renewable', build:26e6, cap:1_750_000, op:0.5e6, fuel:0, co2:0, size:2, h:30,  color:'#3a6ea5', solar:true,  blurb:'Cheap daytime bulk. Produces nothing after dusk.', tiles:['desert','grass','industrial','suburban','urban-medium'] },
-  rooftop:  { name:'Rooftop Solar',  cat:'renewable', build:5e6,  cap:350_000,   op:0.1e6, fuel:0, co2:0, size:1, h:30,  color:'#4f86c6', solar:true,  upgrade:true, blurb:'Daytime output that uses no land at all.' },
+  /* Rooftop was rated at 350,000 MWh/yr for a single "house upgrade" -- against
+     a city where a home uses twelve. One click produced the annual consumption
+     of twenty-nine THOUSAND households, which is not a rooftop, it is a
+     power station on a bungalow. Each house on the board stands for roughly a
+     thousand real ones, so 60,000 MWh/yr -- about five thousand homes' worth of
+     panels across that neighbourhood -- is the defensible figure, and the price
+     comes down with it to keep the cost per delivered MWh in line with the
+     others. It is now the fine-grained option it should always have been:
+     cheap, land-free, and you need a lot of them. */
+  rooftop:  { name:'Rooftop Solar',  cat:'renewable', build:0.9e6, cap:60_000,    op:0.02e6,fuel:0, co2:0, size:1, h:30,  color:'#4f86c6', solar:true,  upgrade:true, blurb:'Panels across one neighbourhood. No land, no planning fight.' },
   wind:     { name:'Wind Farm',      cat:'renewable', build:22e6, cap:1_050_000, op:0.8e6, fuel:0, co2:0, size:1, h:150, color:'#dfe7f0', wind:true,   blurb:'Freshens after dark. The natural partner to solar.', tiles:['mountain','grass','industrial','desert'] },
   geothermal:{name:'Geothermal',     cat:'renewable', build:30e6, cap:1_400_000, op:1.0e6, fuel:0, co2:0, size:1, h:70,  color:'#7d9c6b', firm:true, blurb:'No fuel, no weather, no fuss. Expensive to sink the wells.', tiles:['industrial','grass','mountain','desert'] },
   battery:  { name:'Battery Storage',cat:'renewable', build:15e6, cap:0,         op:0.3e6, fuel:0, co2:0, size:1, h:48,  color:'#caa64a', store:1_200_000, blurb:'Banks the midday surplus and spends it overnight.', tiles:['industrial','grass','suburban','urban-medium'] },
@@ -253,6 +262,8 @@ function newState(cityKey){
     homeSprites:0, dcSprites:0, dcRate:c.r_dc, homeRate:c.r_homes,
     homesNow:c.homes_start, dcsNow:c.dc_start, blackoutYear:0,
     batterySoC:0.6, batteryStore:0, batteryDispatch:0,
+    // renewable fraction of the energy currently in the bank (see recalcGeneration)
+    batteryClean:1,
     smog:newSmog(), smogExposure:0, smogPeak:0,
     policies:new Set(), policyAnnual:0, peakShave:0, moraleBuffer:false,
     bankruptYears:0, nuclearUnlocked:false, coalBanned:false,
@@ -1118,16 +1129,33 @@ function placeStartingPlants(s){
       continue;
     }
     const p = PLANTS[plantKey];
-    // split into 1-3 plant objects
-    const n = total > p.cap*1.6 ? Math.min(3, Math.round(total/p.cap)) : 1;
-    const per = total/n;
-    let placed = 0;
-    for(let i=0;i<n;i++){
+    /* Split the city's output for this source into whole plants of AT MOST
+       their own nameplate rating.
+
+       It used to divide the whole figure across at most three objects with no
+       ceiling on each, so Seattle's hydro became three dams running at 762% of
+       their rating, LA's solar three farms at 343%, and NYC's gas fleet 234%.
+       Every figure derived from those was wrong by the same factor -- the Rated
+       line in the inspector, running costs, CO2 per plant -- and the flat 20%
+       decommissioning fee let you scrap a 762% dam for the price of a normal
+       one. Whatever will not fit on the board is imported instead, which is
+       exactly what a city with more hydro than land actually does. */
+    const MAX_ON_MAP = 8;
+    const want = Math.max(1, Math.min(MAX_ON_MAP, Math.round(total/p.cap)));
+    const per = Math.min(p.cap, total/want);
+    let onMap = 0;
+    for(let i=0;i<want;i++){
       const spot = findZonedSpot(s, p, bgroupOf('plant', plantKey));
-      if(spot){ const b=placeBuildingObj(s, spot.col, spot.row, 'plant', plantKey, per); b.scale=1; placed++; }
-      else { s.offmap.gen += per; if(RENEW_SOURCES.has(plantKey)) s.offmap.renewGen += per;
-        s.offmap.co2 += p.co2 * (per/p.cap);
-        s.offmap.bySrc[plantKey] = (s.offmap.bySrc[plantKey]||0) + per; }
+      if(!spot) break;                       // no room left: the rest is imported
+      const b = placeBuildingObj(s, spot.col, spot.row, 'plant', plantKey, per);
+      b.scale = 1; onMap++;
+    }
+    const rest = total - onMap*per;
+    if(rest > 1){
+      s.offmap.gen += rest;
+      if(RENEW_SOURCES.has(plantKey)) s.offmap.renewGen += rest;
+      s.offmap.co2 += p.co2 * (rest/p.cap);
+      s.offmap.bySrc[plantKey] = (s.offmap.bySrc[plantKey]||0) + rest;
     }
   }
 }
@@ -1249,7 +1277,14 @@ function recalcGeneration(s, tOverride){
   // energy in update()) is the only limit — no blackouts above 0% charge.
   const soc = s.batterySoC!=null ? s.batterySoC : 1;
   const batt = (battery>0 && soc>0) ? Math.max(0, s.demand - gen) : 0;
-  gen += batt; renew += batt; clean += batt;
+  /* Storage is not a source, it is a pipe: what comes out is as clean as what
+     went in. Counting every discharged megawatt-hour as renewable was a free
+     pass -- run the grid on gas all day, bank the surplus, and the battery
+     laundered it into a renewable night. s.batteryClean tracks the mix of what
+     charged the bank (maintained in update()) and the discharge is credited at
+     that fraction. */
+  const bClean = s.batteryClean != null ? s.batteryClean : 1;
+  gen += batt; renew += batt * bClean; clean += batt * bClean;
   if(battery>0) add('battery', batt);   // only once storage has been built
   s.batteryDispatch = batt;
   s.batteryStore = battery;        // total storage capacity (for the SoC meter)
@@ -1331,7 +1366,18 @@ function update(dt){
     } else {
       const surplus = Math.max(0, S.gen - S.demand);
       const charge = Math.min(surplus, S.batteryStore*4);
-      S.batterySoC = clamp(S.batterySoC + charge*0.85*yearFrac/S.batteryStore, 0, 1);
+      const added = charge*0.85*yearFrac;
+      /* Blend the incoming mix into the bank, weighted by energy. Charging only
+         happens when there is a surplus, and the battery contributes nothing
+         while charging, so S.renewGen/S.gen here is purely the generating
+         fleet's own mix. */
+      if(added > 0){
+        const held = S.batterySoC * S.batteryStore;
+        const inClean = S.gen>0 ? S.renewGen/S.gen : 0;
+        S.batteryClean = (held*(S.batteryClean!=null?S.batteryClean:1) + added*inClean)
+                       / Math.max(1e-9, held + added);
+      }
+      S.batterySoC = clamp(S.batterySoC + added/S.batteryStore, 0, 1);
     }
   }
   S.served = S.demand>0 ? Math.min(1, S.gen/S.demand) : 1;
@@ -1394,28 +1440,34 @@ function update(dt){
   // demand spawns (visual)
   spawnGrowth(dem);
 
-  // year boundary
-  const yr = Math.floor(S.time/YEAR_SECONDS)+1;
-  if(yr>S.year){ S.year=yr; yearEnd(); }
+  /* Year boundary, and the two endings that hang off it.
 
-  // Win check. This used to fire the instant renewPct crossed the target, on any
-  // frame — which made the game winnable in about ten seconds by opening the
-  // Demolish tab and deleting the starting fossil plants: renewPct is a ratio of
-  // nameplate capacity, so removing fossil capacity shrinks the denominator and
-  // the share jumps without a single clean megawatt being built. In Seattle one
-  // $6M click took it from 91.8% to 100%. Winning now means HOLDING the target
-  // for WIN_HOLD_YEARS consecutive years on a grid that stayed up (see yearEnd),
-  // so a demolition spree blacks the city out instead of winning it.
-  if(!S.won && S.targetHeldYears>=WIN_HOLD_YEARS && S.year<=S.city.year_target){
-    S.won=true; gameOver(true, S.city.win);
-  }
-  // ...and the deadline. Without this the game silently became unwinnable the
-  // moment the target year passed: it kept running forever with no win, no
-  // loss, and nothing telling the player the goal was already out of reach.
-  else if(!S.won && S.year > S.city.year_target){
-    return gameOver(false,
-      `DEADLINE MISSED: ${S.city.name} averaged ${Math.round((S.yearRenewShare||S.renewPct)*100)}% renewable by `
-      + `Year ${S.city.year_target} — short of the ${Math.round(S.city.target*100)}% target.`);
+     Both are judged against the year that just FINISHED, not the one that has
+     just begun. They used to read S.year, which yearEnd() has already ticked
+     over -- so completing the third consecutive hold during the target year
+     scored the win one frame after the deadline test had started rejecting it.
+     A city advertised as "60% by Year 15" was really "hold it through Year 14",
+     and the FINAL YEAR warning in yearEnd() fired after the last chance to act
+     on it had gone.
+
+     Winning means HOLDING the target for WIN_HOLD_YEARS consecutive years on a
+     grid that stayed up (see yearEnd). It used to fire the instant renewPct
+     crossed the target on any frame, which made the game winnable in about ten
+     seconds by deleting the starting fossil plants: the share is a ratio, so
+     shrinking the denominator jumps it without a clean megawatt being built. */
+  const yr = Math.floor(S.time/YEAR_SECONDS)+1;
+  if(yr>S.year){
+    const finished = S.year;          // the year yearEnd() is about to score
+    S.year = yr;
+    yearEnd();
+    if(!S.won && S.targetHeldYears>=WIN_HOLD_YEARS && finished<=S.city.year_target){
+      S.won=true; return gameOver(true, S.city.win);
+    }
+    if(!S.won && finished>=S.city.year_target){
+      return gameOver(false,
+        `DEADLINE MISSED: ${S.city.name} averaged ${Math.round((S.yearRenewShare!=null?S.yearRenewShare:S.renewPct)*100)}% renewable by `
+        + `Year ${S.city.year_target} — short of the ${Math.round(S.city.target*100)}% target.`);
+    }
   }
 }
 
@@ -1761,7 +1813,16 @@ function tryDemolish(tile){
    derives (demandScale, revenueBase, demandStart) depend only on the city's
    generation table, not on where plants happened to land, so rebuilding is
    safe.                                                                    */
-const SAVE_KEY = 'rpb.save.v1';
+/* One slot per city, not one slot for the whole game.
+
+   A single global slot meant starting any other city silently destroyed the
+   campaign you had in progress -- and the dev panel's forced ending, which runs
+   past the sandbox guard on purpose, cleared it from inside the sandbox. Keying
+   by city costs nothing and makes both impossible. The legacy single-slot key
+   is still read once so an in-progress campaign survives this change. */
+const SAVE_PREFIX = 'rpb.save.v2.';
+const LEGACY_SAVE_KEY = 'rpb.save.v1';
+const saveKeyFor = city => SAVE_PREFIX + city;
 
 function serializeState(s){
   return {
@@ -1776,6 +1837,14 @@ function serializeState(s){
     // the books are open mid-year now, so a save has to carry them
     yrRevenue:s.yrRevenue, yrCosts:s.yrCosts, yrPolicy:s.yrPolicy,
     yrSold:s.yrSold, yrHours:s.yrHours,
+    /* The energy integral the WIN is graded on. Leaving it out meant a mid-year
+       autosave resumed with yrGen at zero, so that year was scored off whatever
+       the meter happened to read on the frame the year turned -- which could
+       hand you a hold-streak year you had not earned, or take one you had.
+       blackoutTimer likewise: without it, reloading reset the prolonged-blackout
+       countdown and a city could sit in permanent deficit forever. */
+    yrGen:s.yrGen, yrRenew:s.yrRenew, blackoutTimer:s.blackoutTimer,
+    batteryClean:s.batteryClean,
     // sparse: a clean map stores nothing, and a smoggy one stores a few hundred
     // bytes rather than sixteen hundred zeroes
     smog:(()=>{ const out=[]; for(let i=0;i<s.smog.length;i++)
@@ -1796,21 +1865,56 @@ function serializeState(s){
 
 function saveGame(){
   if(!S || S.over) return;
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(serializeState(S))); }
+  try { localStorage.setItem(saveKeyFor(S.city.key), JSON.stringify(serializeState(S))); }
   catch(e){ /* private mode / quota — saving is best-effort */ }
 }
-function readSave(){
+function parseSave(raw){
+  if(!raw) return null;
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if(!raw) return null;
     const d = JSON.parse(raw);
-    return (d && d.v===1 && CITIES[d.city]) ? d : null;
+    return (d && d.v===1 && CITIES[d.city] && Number.isFinite(d.year)) ? d : null;
   } catch(e){ return null; }
 }
-function clearSave(){ try { localStorage.removeItem(SAVE_KEY); } catch(e){} }
+/* The most recently saved campaign across all cities -- that is the one the
+   Resume card offers. Anything that fails to parse is DELETED rather than left
+   to be re-parsed and rejected on every visit to the title screen. */
+function readSave(){
+  let best = null;
+  try {
+    for(const key in CITIES){
+      const k = saveKeyFor(key), raw = localStorage.getItem(k);
+      if(raw == null) continue;
+      const d = parseSave(raw);
+      if(!d){ try { localStorage.removeItem(k); } catch(e){} continue; }
+      if(!best || (d.savedAt||0) > (best.savedAt||0)) best = d;
+    }
+    // one-time migration from the old single global slot
+    const legacy = parseSave(localStorage.getItem(LEGACY_SAVE_KEY));
+    if(legacy){
+      localStorage.setItem(saveKeyFor(legacy.city), JSON.stringify(legacy));
+      localStorage.removeItem(LEGACY_SAVE_KEY);
+      if(!best || (legacy.savedAt||0) > (best.savedAt||0)) best = legacy;
+    } else if(localStorage.getItem(LEGACY_SAVE_KEY) != null){
+      localStorage.removeItem(LEGACY_SAVE_KEY);
+    }
+  } catch(e){ return null; }
+  return best;
+}
+// only ever the city that just ended -- a finished sandbox must not take a
+// campaign with it
+function clearSave(city){
+  const key = city || (S && S.city && S.city.key);
+  if(!key) return;
+  try { localStorage.removeItem(saveKeyFor(key)); } catch(e){}
+}
 
 function restoreState(d){
   const s = newState(d.city);          // fresh map + per-city calibration
+  // A save is untrusted input: it survives across releases, and a half-written
+  // or hand-edited one used to throw here and leave the Resume button silently
+  // dead with no way for the player to tell why.
+  if(!d.offmap) d.offmap = {};
+  if(!Array.isArray(d.buildings)) d.buildings = [];
   // clear everything newState generated, then replay the save
   for(const b of s.buildings){
     for(let dr=0;dr<b.size;dr++)for(let dc=0;dc<b.size;dc++){
@@ -1819,8 +1923,9 @@ function restoreState(d){
     }
   }
   s.buildings = [];
-  s.offmap = { gen:d.offmap.gen, renewGen:d.offmap.renewGen, co2:d.offmap.co2,
-               bySrc:Object.assign({}, d.offmap.bySrc||{}) };
+  const num = (v, dflt) => Number.isFinite(v) ? v : dflt;
+  s.offmap = { gen:num(d.offmap.gen,0), renewGen:num(d.offmap.renewGen,0),
+               co2:num(d.offmap.co2,0), bySrc:Object.assign({}, d.offmap.bySrc||{}) };
   for(const sb of d.buildings){
     const t = s.tiles[sb.row] && s.tiles[sb.row][sb.col];
     if(!t) continue;                                   // map changed — skip
@@ -1831,10 +1936,16 @@ function restoreState(d){
     'homesNow','dcsNow','homeRate','dcRate','homeSprites','dcSprites','batterySoC',
     'blackoutYear','bankruptYears','targetHeldYears','yearRenewShare','peakShave','moraleBuffer','nuclearUnlocked','coalBanned',
     'co2Start','renewStart','smogExposure','smogPeak',
-    'yrRevenue','yrCosts','yrPolicy','yrSold','yrHours'];
-  for(const k of scalars) if(d[k]!==undefined) s[k]=d[k];
+    'yrRevenue','yrCosts','yrPolicy','yrSold','yrHours',
+    'yrGen','yrRenew','blackoutTimer','batteryClean'];
+  for(const k of scalars) if(Number.isFinite(d[k]) || typeof d[k]==='boolean') s[k]=d[k];
   s.smog = newSmog();
-  if(d.smog) for(let i=0;i<d.smog.length;i+=2) s.smog[d.smog[i]] = d.smog[i+1]/255;
+  // pairs, so an odd-length array would read undefined and poison the field
+  if(Array.isArray(d.smog)) for(let i=0;i+1<d.smog.length;i+=2){
+    const idx=d.smog[i], v=d.smog[i+1];
+    if(Number.isFinite(idx) && Number.isFinite(v) && idx>=0 && idx<s.smog.length)
+      s.smog[idx] = v/255;
+  }
   s.policies = new Set(d.policies||[]);
   recomputePolicyAnnual(s);
   // demand must be rebuilt BEFORE generation: battery dispatch is defined as the
@@ -2557,10 +2668,13 @@ function setupInput(){
   window.addEventListener('keydown',e=>{
     if(typing(e)) return;
     const k=e.key.toLowerCase();
-    if(e.key==='Escape'){ S.placeMode=null; updatePlaceHint(); refreshBuildMenu(); return; }
-    // ` / ~ toggles developer mode
+    // ` / ~ toggles developer mode, and works with no game running
     if(k==='`'||k==='~'){ e.preventDefault(); toggleDev(); return; }
+    /* Everything below needs a live game. Escape used to be handled ABOVE this
+       guard, so pressing it on the title screen threw on `S.placeMode` -- once
+       per keypress, before the player had even chosen a city. */
     if(!S || S.over) return;
+    if(e.key==='Escape'){ S.placeMode=null; updatePlaceHint(); refreshBuildMenu(); return; }
     if(PAN_KEYS[k]){ held.add(k); e.preventDefault(); return; }
     if(k==='='||k==='+'){ e.preventDefault(); zoomCenter(1.15); return; }
     if(k==='-'||k==='_'){ e.preventDefault(); zoomCenter(0.87); return; }
