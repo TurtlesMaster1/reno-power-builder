@@ -715,6 +715,15 @@ for (const key of ['reno', 'nyc', 'seattle']) {
   check(`${key}: policies survive`, A.policies.size === B.policies.size &&
     [...A.policies].every(p => B.policies.has(p)),
     `${[...A.policies].join(',')} -> ${[...B.policies].join(',')}`);
+  check(`${key}: the smog field survives`,
+    (() => { let d = 0; for (let i = 0; i < A.smog.length; i++)
+      d = Math.max(d, Math.abs(A.smog[i] - B.smog[i]));
+      /* Two expected sources of loss, both deliberate: the field is stored as
+         one byte per tile, and tiles under 0.01 are dropped from the save
+         entirely to keep it small. Both are far below the 0.03 at which the
+         ground starts to discolour, so neither is visible. */
+      return d <= 0.011 && Math.abs(A.smogExposure - B.smogExposure) < 1e-9; })(),
+    `exposure ${pct(A.smogExposure)} -> ${pct(B.smogExposure)}`);
   check(`${key}: no tile is occupied without a building`,
     B.tiles.flat().every(t => !t.occupied || B.buildings.some(b =>
       t.col >= b.col && t.col < b.col + b.size && t.row >= b.row && t.row < b.row + b.size)),

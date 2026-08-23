@@ -62,14 +62,14 @@ Requires a browser with WebGL (any current Chrome, Firefox, Edge, or Safari).
 | Place a building | Pick it from the bottom bar, then click a tile | **Tab** to a card, **Enter**, then click |
 | Cancel placement | — | **Esc** |
 | Simulation speed | Buttons in the top bar | **0** pause · **1** normal · **2** double · **4** quadruple |
-| Inspect a building | Hover it | — |
+| Inspect a building or a tile | Hover it | — |
 | Demolish | Demolish tab, then click a building | — |
 
 Demolishing a plant costs 20% of its build price. The game plays with a mouse, on a
 touchscreen, or from the keyboard alone.
 
 **One in-game year takes about a minute** at normal speed, and a year is one full
-day/night cycle. That is deliberately unhurried: the levers this game is actually
+day/night cycle, about two thirds of it daylight. That is deliberately unhurried: the levers this game is actually
 about — moving the rate, passing policy, retiring a plant and watching morale
 answer over the following year — need room to be used. An earlier build ran a year
 in eighteen seconds and the only move you had time for was dropping a plant. The
@@ -123,6 +123,16 @@ spent in blackout; the data-center growth rate bends on price *relative to that 
 own baseline*, on how clean the grid is, and — hardest of all — on reliability. Price the
 grid badly and the tenants you were building for stop arriving.
 
+**The rate is a trade, not free money.** Morale used to be a four-rung ladder that
+ignored the price entirely below 1.2× baseline, so you could charge the city twenty
+percent over the odds forever and nobody minded — while revenue is a straight multiple of
+the rate. It is continuous now and made of three named pressures: price against the
+city's own baseline, how many hours of the year the lights were out, and smog exposure.
+The top bar names whichever one is hurting, because a bar that falls every year with no
+stated cause reads as the game punishing you arbitrarily. And morale *gates growth* —
+full speed at 35%, nothing at all below 10% — so a city that hates you stops paying for
+your grid.
+
 **The interface tells you what the grid is made of.** The sidebar carries a live
 generation mix — a stacked bar and a legend of every source, ordered by output.
 A source producing nothing right now keeps its row and greys out rather than
@@ -138,6 +148,24 @@ is graded on. **Right now** is the instantaneous share, which on a solar-heavy
 grid falls to near zero every night. A dial in the top bar shows where in the
 day/night cycle you are, so "how long until dusk" is answerable at a glance.
 
+**Every clean source has a job the others cannot do.** For a long time this was not
+true: the solar farm was both the cheapest capital per delivered megawatt-hour *and*
+the cheapest to run, so there was one correct renewable and six decorations. Their
+capital costs now sit within a few dollars a megawatt-hour of each other, which makes
+*when* a plant produces the deciding factor rather than what it costs. Wind runs on a
+diurnal profile that lulls in the afternoon and freshens after dark — 0.58× at midday,
+1.42× in the small hours, averaging exactly 1 — so it is the natural partner to solar
+rather than a worse copy of it, and the night, which is where a renewable target is
+actually lost, becomes something you can plan for. Geothermal and hydro are clean firm
+capacity; storage moves the midday surplus into the small hours; nuclear is the endgame
+prize behind a policy fight.
+
+Each build card leads with the two numbers a player is really choosing between —
+**dollars per delivered megawatt-hour** and **the shape of the output**: *Daytime only —
+nothing at all after dusk*, *Night-weighted*, *Firm*, *Storage*. Both are derived from
+the plant table and the day curve, so a card can never quietly disagree with the
+simulation behind it.
+
 **Solar actually sets with the sun.** A full day/night cycle is one in-game year. Solar
 output follows the daylight curve to exactly zero at night, so a solar-only grid browns
 out after dusk. Battery storage tracks real energy: it discharges precisely the shortfall
@@ -149,6 +177,22 @@ empty.
 corner back across the residential core, and it moves everything airborne: ambient
 motes make the wind visible, and smoke plumes stream the full width of the map along
 it. You can see which neighbourhoods are downwind of your generation.
+
+**And the smoke does something.** Each fossil plant lays a plume down that same wind
+vector — the renderer owns it and the simulation reads it, so the model and the picture
+cannot drift apart — thinning and spreading with distance, so a stack three tiles upwind
+of you is far worse than one eight tiles away. It is scored on soot rather than carbon: a
+gas turbine and a coal station are within a factor of two on CO₂ per year and nowhere
+near it on what lands on the neighbourhood downwind, and scoring it on CO₂ would have
+removed the reason to prefer gas when you have to burn something.
+
+Three consequences, the three a real neighbourhood downwind of a stack suffers. The
+ground dries out — grass to straw to bare dirt, reversing on its own over about three
+years once the plant is gone. The people who live under it are angry, measured where the
+*houses* are rather than as a board average, so an industrial corner choking on its own
+smoke costs nothing if nobody lives there. And nobody new moves in, which shows up as a
+hole in the map where the town refused to grow. **Where you put a fossil plant is now a
+decision**, not just how many megawatts it is.
 
 **Blackouts are gradual.** A deficit darkens individual neighbourhoods first — visibly,
 on the map, with the window lights going out — and only cascades to a full loss if it
@@ -172,11 +216,32 @@ corner to corner. Only the part of the lattice development has reached is paved:
 tile becomes road once something is built within two tiles of it, so the network
 grows outward with the city and the frontier ends in stubs rather than running a
 full city grid of empty asphalt out into open desert.
-Buildings turn to face whichever neighbouring tile is carriageway.
+Where a road meets water it now crosses it. A water tile is spanned when the run of
+water it belongs to has paved road on both banks along the same axis, so a bridge appears
+only where a road genuinely wanted to cross and a river past an undeveloped block stays a
+river. Buildings turn to face whichever neighbouring tile is carriageway.
+
+Cars drive on the paved set — the same array the road geometry is built from — so traffic
+appears exactly where development has reached, finds new streets as the town opens them,
+and crosses the bridges without knowing what a bridge is. At a junction a car carries
+straight on and turns only when it has to; picking uniformly looks like a drunken walk.
+Street lamps stand on the kerb along the same set. Night used to be the town switching
+off, with window emissives carrying it alone, which meant the roads — the thing that
+gives the place its shape — vanished at dusk.
 What gets built comes from a single 0–1 "intensity" (how central, how built-up, how the
 land was zoned), so the mix shifts continuously from office towers downtown through
 flats and townhouses to detached houses at the edge, with corner shops on corner plots
 and a school or tower arriving every so often as a landmark.
+
+Two rules keep that from producing the classic generated-town eyesore, a glass tower in
+the middle of a street of bungalows. It used to happen constantly, because the densest,
+most central blocks score best for *both*. A big building — tower, warehouse, data centre
+— needs a ring with no detached houses in it, and the rule is not relaxed in the
+last-resort placement path; a landmark the town cannot site properly simply is not built
+this year. Symmetrically, a plot backing onto something big is inner-city land, so what
+grows there is inner-city housing. And redevelopment climbs one rung at a time — house,
+townhouse, flats — rather than turning a bungalow straight into a twenty-four-flat block,
+which is the same mistake spread over two years.
 
 Data centers are 3×3 and deliberately low — real hyperscale sites are single-storey sheds
 covering tens of acres, with their own substation yard, not office towers.
@@ -187,6 +252,15 @@ shadows, rendered to a low-resolution buffer and upscaled nearest-neighbour for 
 pixel-art finish. Every building is procedural low-poly geometry — no building sprites.
 Terrain is instanced voxel blocks whose UVs are cut so one 32×32 pixel-art sprite wraps
 onto a real 3D box.
+
+The shadows are deliberately *hard*. A percentage-closer filter spends its whole budget
+producing a gradient two screen pixels wide that the nearest-neighbour upscale then turns
+to mush; unfiltered edges land on the pixel grid like everything else. The shadow frustum
+fits the built-up area rather than the whole board, which roughly doubles its effective
+resolution for free. Tone mapping is Linear at exposure 1.0 — identical to none at all,
+so daylight is untouched and exposure exists only to lift the small hours. ACES was the
+obvious choice and it is the wrong one here: it desaturates, and a flat pixel-art palette
+whose appeal is saturated colour comes out looking bleached.
 
 ---
 
@@ -215,22 +289,35 @@ so the chrome is built out of the same size pixel and by the same rules: flat
 colour, hard edges, and shadows that are offset blocks rather than blur. There
 is not one gradient in `style.css`.
 
-`tools/genfont.py` builds the typeface. It rasterises a source face at a
-nine-pixel cell with anti-aliasing off and re-vectorises every lit pixel as a
+`tools/genfont.py` builds the typeface. It rasterises a source face at an
+eleven-pixel cell with anti-aliasing off and re-vectorises every lit pixel as a
 square contour — a genuine bitmap font in TrueType clothing. One design pixel is
-100 font units and the em is 1000, so the em box is exactly ten pixels: used at
-a multiple of 10px, every glyph edge lands on a whole screen pixel instead of
-being resampled to grey. The whole face is 3.8 kB.
+100 font units and the em is CELL+1 pixels, so used at a multiple of that every
+glyph edge lands on a whole screen pixel instead of being resampled to grey. The
+whole face is 4 kB.
+
+The cell was nine pixels, and nine is under the height at which lowercase with a
+descender resolves: the counters in *a*, *e* and *s* close up into blobs and *rn*
+runs together into *m*, so every label had to be decoded rather than read. Eleven
+costs about a fifth more width and gives every glyph a clear interior.
 
 `tools/genframes.py` builds the panel frames — carved panel, raised button,
 pressed button, sunken well — as tiny bitmaps drawn one design pixel at a time
 and applied with CSS `border-image`, which is what gives the corners real
 pixel-art detail instead of a border radius.
 
-That constrains the type scale to two steps, 10px and 20px, since those are the
+That constrains the type scale to two steps, 12px and 24px, since those are the
 only sizes the face is crisp at. Hierarchy comes from that jump and from ink
-colour; there is no half-step, because 12px or 14px would land the glyph grid
+colour; there is no half-step, because anything between would land the glyph grid
 between screen pixels and undo the point.
+
+The palette is keyed to the world rather than to a woodgrain UI kit. It was
+orange-brown stained timber over a board of green grass and red desert, which
+made the chrome read as a separate object laid on top of the game; the frames are
+painted, weathered fence timber now and the face is a bone parchment, both taken
+from colours already on the map. Gold is untouched — it is the one accent that
+carries meaning, money and power, and it reads better against green than it ever
+did against brown.
 
 ### `tools/simtest.mjs` — headless simulation tests
 
@@ -240,7 +327,7 @@ VM context, and drives `newState` / `update` / `yearEnd` directly — which turn
 questions into arithmetic:
 
 ```bash
-node tools/simtest.mjs            # 68 checks
+node tools/simtest.mjs            # 90 checks
 node tools/simtest.mjs --verbose  # plus a year-by-year ledger per city
 ```
 

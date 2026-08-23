@@ -1686,6 +1686,7 @@ function serializeState(s){
     homesNow:s.homesNow, dcsNow:s.dcsNow, homeRate:s.homeRate, dcRate:s.dcRate,
     homeSprites:s.homeSprites, dcSprites:s.dcSprites,
     batterySoC:s.batterySoC, blackoutYear:s.blackoutYear,
+    smogExposure:s.smogExposure, smogPeak:s.smogPeak,
     // sparse: a clean map stores nothing, and a smoggy one stores a few hundred
     // bytes rather than sixteen hundred zeroes
     smog:(()=>{ const out=[]; for(let i=0;i<s.smog.length;i++)
