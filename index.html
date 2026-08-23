@@ -20,11 +20,16 @@
 <!-- Generated: the pixel face and the 9-slice frames, both inlined as
      data URIs so the page still makes no external requests.
      Rebuild with tools/genfont.py and tools/genframes.py. -->
-<link rel="stylesheet" href="pixelfont.css?v=53" />
-<link rel="stylesheet" href="frames.css?v=53" />
-<link rel="stylesheet" href="style.css?v=53" />
+<link rel="stylesheet" href="pixelfont.css?v=57" />
+<link rel="stylesheet" href="frames.css?v=57" />
+<link rel="stylesheet" href="style.css?v=57" />
 </head>
 <body>
+<noscript>
+  <p style="padding:2rem;font:16px system-ui;color:#e8e6cd;background:#16231a">
+    Reno Power Builder is a real-time simulation and needs JavaScript enabled.
+  </p>
+</noscript>
 
 <!-- ================= CITY SELECT SCREEN ================= -->
 <div id="select-screen" class="screen">
@@ -134,19 +139,23 @@
     <div id="map-tint"></div>
     <div id="place-hint" class="place-hint frame-panel hidden"></div>
     <div id="inspect" class="inspect frame-panel hidden" role="tooltip"></div>
-    <div id="event-log" class="event-log"></div>
+    <!-- polite, not assertive: these arrive every year and interrupting a
+         screen reader mid-sentence for a routine revenue line is worse than
+         waiting for a pause. -->
+    <div id="event-log" class="event-log" role="log" aria-live="polite"
+         aria-label="Event log"></div>
   </main>
 
   <!-- Bottom build menu -->
   <footer id="buildbar">
-    <div class="tabs">
-      <button class="tab active" data-tab="renewable">Renewable</button>
-      <button class="tab" data-tab="fossil">Fossil</button>
-      <button class="tab" data-tab="policies">Policies</button>
-      <button class="tab" data-tab="demolish">Demolish</button>
+    <div class="tabs" role="tablist" aria-label="Build menu">
+      <button class="tab active" data-tab="renewable" role="tab" aria-selected="true" aria-controls="build-items">Renewable</button>
+      <button class="tab" data-tab="fossil" role="tab" aria-selected="false" aria-controls="build-items">Fossil</button>
+      <button class="tab" data-tab="policies" role="tab" aria-selected="false" aria-controls="build-items">Policies</button>
+      <button class="tab" data-tab="demolish" role="tab" aria-selected="false" aria-controls="build-items">Demolish</button>
     </div>
     <div class="build-content">
-      <div id="build-items" class="build-items"></div>
+      <div id="build-items" class="build-items" role="tabpanel"></div>
       <div class="price-control frame-panel">
         <label for="price-slider"><span>Electricity price</span><b id="price-val">$0.12</b></label>
         <input type="range" id="price-slider" min="5" max="35" value="12" step="1" />
@@ -157,7 +166,8 @@
 </div>
 
 <!-- ================= END OVERLAY ================= -->
-<div id="end-overlay" class="screen overlay hidden">
+<div id="end-overlay" class="screen overlay hidden" role="dialog" aria-modal="true"
+     aria-labelledby="end-title">
   <div class="end-box frame-panel">
     <h2 id="end-title">Game Over</h2>
     <p id="end-msg"></p>
@@ -167,8 +177,8 @@
 </div>
 
 <script src="lib/three.min.js"></script>
-<script src="tiles_data.js?v=53"></script>
-<script src="renderer3d.js?v=53"></script>
-<script src="game.js?v=53"></script>
+<script src="tiles_data.js?v=57"></script>
+<script src="renderer3d.js?v=57"></script>
+<script src="game.js?v=57"></script>
 </body>
 </html>

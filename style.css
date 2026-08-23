@@ -74,13 +74,20 @@
   --amber:#d8880f;
   --amber-deep:#a45f06;
 
-  /* signal colours. Darker than a dark theme would use: a mint green that
-     reads clearly on charcoal is illegible on parchment. The signal green has
-     to stay distinct from the TIMBER green, so it runs warmer and brighter. */
-  --green:#4a8a1e;
-  --green-lit:#a8ce7d;
-  --red:#b8341f;
-  --red-lit:#f0bfb2;
+  /* Signal colours, in PAIRS, and the pair matters.
+
+     The dark ones are for ink on the parchment panels: a mint green that reads
+     clearly on charcoal is illegible on cream. The -lit ones are for text on
+     the TIMBER surfaces -- the top bar and the tab strip -- and getting that
+     backwards is not a nuance, it is an invisible alarm. Measured against the
+     timber (#3f6b46), --red came out at 1.04:1, which is to say the blackout
+     and morale warnings vanished at exactly the moment they had something to
+     say. Both -lit values now clear 4.5:1 there; both dark values clear it on
+     the panel face. */
+  --green:#4a8a1e;        /* 3.4:1 on parchment  */
+  --green-lit:#d8f0b4;    /* 5.0:1 on timber     */
+  --red:#b8341f;          /* 4.7:1 on parchment  */
+  --red-lit:#ffd6cc;      /* 4.6:1 on timber     */
   --blue:#2f6f9c;
 
   --font:'RPB Pixel', ui-monospace, "Cascadia Mono", Consolas, monospace;
@@ -105,13 +112,18 @@ body{
 .screen{ position:fixed; inset:0; }
 .hidden{ display:none !important; }
 
-/* A stepped shadow: a hard offset block, the way a sprite would be shaded.
-   Solid colour, never rgba — a soft edge is the tell. */
-.drop{ box-shadow:calc(var(--px)*2) calc(var(--px)*2) 0 #0f1a12; }
+
+/* The generated face ships ONE weight. Asking the browser for bold therefore
+   gets synthesised bold -- the glyph smeared a fraction of a pixel sideways and
+   composited over itself, which is precisely the blurred, off-grid text this
+   typeface exists to avoid, and <b> is used throughout the readouts. Emphasis
+   comes from ink colour instead, which is how the rest of the interface already
+   works. */
+b, strong{ font-weight:normal; color:var(--wood-dark); }
 
 /* Numerals are tabular so live readouts do not reflow as digits tick. The
    generated face is already monospaced, so this only has to say so. */
-.num, .tb-stat span, .m-val, .kv b, .bc-cost, .price-control b,
+.tb-stat span, .m-val, .kv b, .bc-cost, .price-control b,
 .city-card .stat b, .mix-row b, .insp-row b, .end-stats b{
   font-variant-numeric:tabular-nums;
 }
@@ -250,8 +262,11 @@ body{
   border-left:var(--px) solid var(--wood-dark); }
 /* Buttons wear the raised frame and swap to the pressed one, so pushing is a
    change of shape rather than a colour tint. */
+/* Idle speed buttons sit on timber, so the parchment ink they used to wear was
+   1.3:1 against it -- the pause and play glyphs were all but invisible until
+   you hovered. */
 .spd{
-  background:transparent; color:var(--text-2);
+  background:transparent; color:#cfdcb6;
   width:44px; height:40px; cursor:pointer; padding:0;
   font-family:inherit; font-size:24px;
   display:grid; place-items:center;
@@ -270,6 +285,9 @@ body{
 .side-block{ background:transparent; padding:8px 9px; }
 .side-label{ margin-bottom:6px; font-size:24px; }
 #minimap{
+  /* without this a drag on the minimap scrolls the page on touch instead of
+     moving the camera */
+  touch-action:none;
   width:100%; max-width:156px; height:auto; display:block; margin:0 auto;
   background:#1a2a1e;
   image-rendering:pixelated;
@@ -320,7 +338,7 @@ body{
 .kv b{ color:var(--text); }
 
 .blackout-warn{
-  background:var(--red-lit); color:#7d1b0a;
+  background:var(--red-lit); color:#6b1607;
   box-shadow:0 0 0 calc(var(--px)*2) var(--red), 4px 4px 0 #0f1a12;
   text-align:center; padding:8px; font-size:12px;
   letter-spacing:.08em; text-transform:uppercase;
@@ -367,6 +385,13 @@ body{
 #map{ position:absolute; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
 #map.placing{ cursor:crosshair; }
 #map.grabbing{ cursor:grabbing; }
+/* The overlay doubles as the notice when the GL context is lost -- the map is
+   a black rectangle at that point and nothing else on screen would say why. */
+#map-tint.gl-lost{
+  display:grid; place-items:center; background:#16231a;
+  color:#f2f7e8; font-size:24px; text-align:center; padding:24px;
+  pointer-events:auto;
+}
 #map-tint{ position:absolute; inset:0; pointer-events:none; z-index:2; }
 
 /* At the top of the map this sat squarely over the event log -- including the
@@ -400,7 +425,7 @@ body{
 
 /* ---------- Event log ---------- */
 .event-log{
-  position:absolute; top:12px; right:12px; width:300px; display:flex;
+  position:absolute; top:12px; right:12px; width:342px; display:flex;
   flex-direction:column; gap:6px; pointer-events:none; z-index:4;
 }
 .log-x{ color:var(--amber-deep); }
@@ -448,7 +473,10 @@ body{
 }
 /* Carved folder tabs: the active one is parchment and joins the tray below it,
    the rest sit back in the wood. Flat fills, hard keylines. */
-.tabs{ display:flex; gap:4px; padding:6px 14px 0; flex:none; }
+/* Wraps rather than clipping. Below about 900px the fourth tab was cut off by
+   the edge of the bar, which is a strange way to hide the only way out of
+   Demolish mode. */
+.tabs{ display:flex; flex-wrap:wrap; gap:4px; padding:6px 14px 0; flex:none; }
 .tab{
   background:var(--wood-lit); color:#22301f;
   box-shadow:inset 0 0 0 var(--px) var(--wood-dark), inset 0 var(--px) 0 var(--wood-hi);
@@ -555,10 +583,12 @@ body.policies-open{ --buildbar-h:470px; }
 .tb-stat.budget{ flex-direction:row; align-items:baseline; gap:0; }
 .tb-stat.budget label{ align-self:center; margin-right:8px; }
 
+/* Top bar, so the LIT pair -- see the palette note. These read as an alarm
+   against the timber; the dark pair reads as nothing at all. */
 #hud-morale-why{ font-size:12px; font-style:normal; margin-left:6px; }
-#hud-morale-why.bad{ color:var(--red); }
-#hud-morale-why.good{ color:var(--green); }
-#hud-morale-num.bad{ color:var(--red); }
+#hud-morale-why.bad{ color:var(--red-lit); }
+#hud-morale-why.good{ color:var(--green-lit); }
+#hud-morale-num.bad{ color:var(--red-lit); }
 
 .bc-rate{ font-size:12px; color:var(--text-2); }
 /* Output shape is the deciding fact about a plant, so it gets a colour of its
@@ -674,6 +704,16 @@ body.policies-open{ --buildbar-h:470px; }
   outline:calc(var(--px)*2) solid var(--amber); outline-offset:2px;
 }
 
+/* Animation here is decorative -- a log line sliding in, the blackout banner
+   pulsing. Someone who has asked their system for less motion should not have
+   to sit through it. */
+@media (prefers-reduced-motion: reduce){
+  *, *::before, *::after{
+    animation-duration:.001ms !important; animation-iteration-count:1 !important;
+    transition-duration:.001ms !important;
+  }
+}
+
 /* ---------- Responsive ----------
    A fixed three-zone layout, so shrinking means tightening the chrome rather
    than reflowing. The pixel face has one crisp size, so nothing here changes
@@ -682,7 +722,7 @@ body.policies-open{ --buildbar-h:470px; }
   :root{ --sidebar-w:280px; }
   .tb-stat{ padding:0 9px; }
   .price-control{ width:268px; }
-  .event-log{ width:342px; }
+  .event-log{ width:320px; }
   .build-card{ width:242px; }
 }
 @media (max-width:1240px){
@@ -696,7 +736,7 @@ body.policies-open{ --buildbar-h:470px; }
   .build-card{ width:230px; }
   .build-card.policy-card{ width:214px; }
   .price-control{ width:240px; }
-  .event-log{ width:310px; }
+  .event-log{ width:290px; }
 }
 @media (max-height:800px){
   :root{ --buildbar-h:314px; --topbar-h:72px; }

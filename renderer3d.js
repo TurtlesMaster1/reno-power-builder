@@ -20,7 +20,7 @@ const R3D = (() => {
   let boundState = null;            // game state the world was built for
   let terrainMeshes = [];           // instanced tile meshes (one per surface variant)
   let tileInfo = [];                // per tile: {mesh, idx, baseColor(THREE.Color), nb}
-  let propMats = [];                // billboard prop materials (day/night tinted)
+
   let propByTile = new Map();       // tileKey -> [{mesh, idx, matrix}] for hide/restore
   let hoverMesh = null;
   let worldGroup = null;            // everything map-related (cleared on rebuild)
@@ -28,10 +28,11 @@ const R3D = (() => {
   // paved, and a dirty flag so a burst of addBuilding() calls repaves once.
   let roadTiles = null, roadMeshes = null, roadPaved = null, roadsDirty = false;
   let bridgeTiles = null, bridgeMeshes = null, bridgeSpan = null, spanCount = 0;
+  let pavedCount = 0;              // recomputed only when the paved set changes
   let recs = [];                    // building records {b, group, winMats, puffs, rotor, nb}
   let recByBuilding = new Map();
   let animTime = 0;                 // accumulated *game* time for animations
-  let lastBlackoutKey = '';
+  let lastBlackoutKey = NaN;
 
   const CAM = { tx: 0, tz: 0, zoom: 26 };
   const CAM_DIST = 90;
@@ -40,6 +41,7 @@ const R3D = (() => {
 
   // pixel-art look: render at 1/PIXEL_SCALE resolution, upscale nearest-neighbor
   let PIXEL_SCALE = 2;
+  let contextLost = false;
 
   /* Prevailing wind. Everything airborne drifts along this vector: smoke,
      steam and the ambient wind motes. Magnitude is in TILES travelled over a
@@ -830,6 +832,24 @@ const R3D = (() => {
     renderer = new THREE.WebGLRenderer({
       canvas, antialias: false, preserveDrawingBuffer: wantCapture,
     });
+    /* A lost GL context -- a driver reset, a laptop switching GPUs, the tab
+       being evicted -- otherwise leaves a permanently black canvas with no
+       indication that anything happened. Cancelling the default lets the
+       browser restore it, and the notice says what to do if it cannot. */
+    canvas.addEventListener('webglcontextlost', e => {
+      e.preventDefault();
+      contextLost = true;
+      if (tintEl) {
+        tintEl.textContent = 'Graphics context lost — reload the page to continue.';
+        tintEl.classList.add('gl-lost');
+      }
+    }, false);
+    canvas.addEventListener('webglcontextrestored', () => {
+      contextLost = false;
+      if (tintEl) { tintEl.textContent = ''; tintEl.classList.remove('gl-lost'); }
+      if (boundState) buildWorld(boundState, GRIDN);
+    }, false);
+
     renderer.setPixelRatio(1);            // chunky pixels, not device pixels
     canvas.style.imageRendering = 'pixelated';
     renderer.outputEncoding = THREE.sRGBEncoding;
@@ -840,7 +860,7 @@ const R3D = (() => {
        budget producing a gradient two screen pixels wide that the upscale then
        turns to mush. An unfiltered map at twice the resolution costs the same
        and gives shadow edges that land on the pixel grid like everything else. */
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.BasicShadowMap;
     /* Linear tone mapping purely so exposure is available. ACES was the
        obvious choice and it is the wrong one here: it desaturates, and this is
        a flat-shaded pixel-art palette whose whole appeal is saturated colour --
@@ -852,11 +872,16 @@ const R3D = (() => {
 
     scene = new THREE.Scene();
     scene.background = new THREE.Color('#0a0e18');
-    /* A little distance haze on the far corner only. The camera sits 90 units
-       out, so anything nearer than about 130 puts the whole board in fog and
-       washes the entire picture toward sky colour -- which is exactly what the
-       first attempt at this did. The colour is driven from the sky each frame. */
-    scene.fog = new THREE.Fog(0x0a0e18, 132, 248);
+    /* A little distance haze on the far corner only.
+
+       The camera sits CAM_DIST out and the board's half-diagonal is about 28
+       tiles, so everything on screen lies between roughly 62 and 118 units
+       away. The previous range started at 132 -- past the far corner -- which
+       made the fog dead code that cost a uniform and did nothing. Starting just
+       inside the midpoint puts the near half in clear air and gives the far
+       corner about a third of a fog, which is the whole intent. The colour is
+       driven from the sky each frame. */
+    scene.fog = new THREE.Fog(0x0a0e18, 96, 165);
 
     camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
 
@@ -922,14 +947,43 @@ const R3D = (() => {
   const worldX = col => col - GRIDN / 2 + 0.5;
   const worldZ = row => row - GRIDN / 2 + 0.5;
 
+  /* Tear down a world completely.
+
+     This disposed geometry only. Every building's window glass is created with
+     unique:true so it can be lit independently, which means it bypasses the
+     _mats cache -- hundreds of materials per city, none of them ever released,
+     and a fresh set allocated every time the player went back to the menu and
+     picked another city. The doubleOf() clones leaked the same way.
+
+     The two caches are cleared with it, because they are the things holding
+     references to what was just disposed: leaving them populated would hand a
+     disposed material to the next world. Rebuilding forty shared materials per
+     city is nothing. Textures are deliberately NOT touched -- _texCache is
+     keyed by file and shared across worlds, and decoding those data URIs again
+     is the one expensive thing here. */
   function disposeGroup(root) {
-    root.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+    const done = new Set();
+    root.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      const m = o.material;
+      if (!m) return;
+      for (const one of (Array.isArray(m) ? m : [m])) {
+        if (one && !done.has(one.uuid)) { done.add(one.uuid); one.dispose(); }
+      }
+    });
+    _mats.clear();
+    _dblCache.clear();
   }
 
   function buildWorld(S, gridN) {
     GRIDN = gridN;
     boundState = S;
-    recs = []; recByBuilding = new Map(); tileInfo = []; lastBlackoutKey = '\0';
+    recs = []; recByBuilding = new Map(); tileInfo = []; lastBlackoutKey = NaN;
+    /* Both of these are keyed to the world that just went away. shadowFitAt is
+       a building COUNT, so a new city that happens to start with the same
+       number of buildings would skip the refit and light the wrong part of the
+       board; battAccMat points at a material disposeGroup has just released. */
+    shadowFitAt = -1; battAccMat = null;
     windMesh = null; windDat = null; windMat = null;   // rebuilt with the world
     if (worldGroup) { scene.remove(worldGroup); disposeGroup(worldGroup); }
     worldGroup = new THREE.Group();
@@ -1038,7 +1092,7 @@ const R3D = (() => {
     mountain: { chance: 0.15, count: [1, 1], conifer: 1.0 },
   };
   function addDecorations(tiles) {
-    propMats = []; propByTile = new Map();
+    propByTile = new Map();
     const rnd = seedRand(7);
     const trees = [];                              // {t, x, z, s, rot, conifer}
     for (const t of tiles) {
@@ -1283,6 +1337,9 @@ const R3D = (() => {
 
     for (let i = 0; i < spanned.length; i++) if (spanned[i]) served[i] = 1;
     roadPaved = served;
+    // counted here, once, instead of scanned out of stats() on every frame
+    pavedCount = 0;
+    for (let i = 0; i < served.length; i++) if (served[i]) pavedCount++;
 
     const walk = roadMeshes.walk, road = roadMeshes.road, mark = roadMeshes.mark;
     const paved = (r, c) => r >= 0 && c >= 0 && r < N && c < N && served[r * N + c] === 1;
@@ -1596,7 +1653,7 @@ const R3D = (() => {
     // farm rather than a town, so the cap stays low and the peaks are felt as
     // a change rather than as a swarm.
     const pop = homeStops.length && workStops.length
-      ? Math.min(CAR_MAX, Math.floor((stats().pavedTiles / 12) * level)) : 0;
+      ? Math.min(CAR_MAX, Math.floor((pavedCount / 12) * level)) : 0;
     carActive = pop;
 
     const lampsOn = day < 0.45;
@@ -2055,9 +2112,7 @@ const R3D = (() => {
   function stats() {
     let cars = 0;
     if (carsList()) for (const c of carsList()) if (c.live) cars++;
-    let paved = 0;
-    if (roadPaved) for (let i = 0; i < roadPaved.length; i++) if (roadPaved[i]) paved++;
-    return { pavedTiles: paved, bridgeTiles: spanCount,
+    return { pavedTiles: pavedCount, bridgeTiles: spanCount,
              carsMoving: cars, carsAllowed: carActive, flow: +lastFlow.toFixed(2),
              homeStops: homeStops.length, workStops: workStops.length,
              lamps: lampPost ? LAMP_MAX : 0 };
@@ -2151,7 +2206,11 @@ const R3D = (() => {
                      st.z + 80 * Math.sin(ang) * Math.cos(el));
     sun.intensity = 2.3 * day;
     sun.color.copy(SUN_WARM).lerp(SUN_WHITE, Math.min(1, Math.sin(Math.PI * p) * 1.4));
-    sun.castShadow = day > 0.02;
+    /* Left on permanently. Toggling castShadow tears down and rebuilds the
+       light's shadow state, which recompiles every material's shader -- a
+       visible hitch, twice a day, every year. Rendering the map through the
+       night costs a fraction of a millisecond and the shadows are invisible
+       anyway once the sun's intensity reaches zero. */
 
     moon.intensity = 0.32 * (1 - day);
     hemi.intensity = 0.18 + 0.75 * day;
@@ -2159,15 +2218,16 @@ const R3D = (() => {
     // legible, and pull noon back so the tone curve has somewhere to go
     renderer.toneMappingExposure = 1.16 - 0.16 * day;
     if (scene.fog) scene.fog.color.copy(_sky);
-    // billboard props are unlit; fake the lighting with a brightness multiply
-    const pb = 0.30 + 0.70 * day;
-    for (const m of propMats) m.color.setRGB(pb, pb, Math.min(1, pb * 1.18));
+    /* There used to be a hand-rolled day/night tint here for billboard props.
+       The props became real lit geometry a long time ago and the array feeding
+       it has been empty ever since -- an every-frame loop over nothing, and a
+       comment describing a system that no longer exists. */
     return day;
   }
 
   /* --------------------------- per-frame ------------------------------ */
   function render(S, t, dt) {
-    if (!renderer || !boundState) return;
+    if (!renderer || !boundState || contextLost) return;
     const eff = S.paused || S.over ? 0 : dt * S.speed;
     animTime += eff;
 
@@ -2251,7 +2311,12 @@ const R3D = (() => {
     }
 
     // blackout tile dimming (only rewrite colors when the set changes)
-    const bk = (S.blackout ? 1 : 0) + ':' + [...S.blackoutSet].join(',');
+    /* A rolling integer hash rather than spreading the Set into an array and
+       joining it into a string. This ran every frame and allocated both, and it
+       allocated the most during a blackout -- exactly when the frame is already
+       doing the most work. */
+    let bk = S.blackout ? 1 : 0;
+    for (const nb of S.blackoutSet) bk = (bk * 31 + nb) | 0;
     if (bk !== lastBlackoutKey) {
       lastBlackoutKey = bk;
       const c = new THREE.Color();

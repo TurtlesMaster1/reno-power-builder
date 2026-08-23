@@ -85,7 +85,7 @@ const PLANTS = {
   wind:     { name:'Wind Farm',      cat:'renewable', build:22e6, cap:1_050_000, op:0.8e6, fuel:0, co2:0, size:1, h:150, color:'#dfe7f0', wind:true,   blurb:'Freshens after dark. The natural partner to solar.', tiles:['mountain','grass','industrial','desert'] },
   geothermal:{name:'Geothermal',     cat:'renewable', build:30e6, cap:1_400_000, op:1.0e6, fuel:0, co2:0, size:1, h:70,  color:'#7d9c6b', firm:true, blurb:'No fuel, no weather, no fuss. Expensive to sink the wells.', tiles:['industrial','grass','mountain','desert'] },
   battery:  { name:'Battery Storage',cat:'renewable', build:15e6, cap:0,         op:0.3e6, fuel:0, co2:0, size:1, h:48,  color:'#caa64a', store:1_200_000, blurb:'Banks the midday surplus and spends it overnight.', tiles:['industrial','grass','suburban','urban-medium'] },
-  hydro:    { name:'Micro-Hydro',    cat:'renewable', build:16e6, cap:700_000,   op:0.35e6,fuel:0, co2:0, size:1, h:40,  color:'#3f8fb0', water:true, firm:true, blurb:'Cheapest clean power on the board — if you have the river for it.', tiles:['water'] },
+  hydro:    { name:'Micro-Hydro',    cat:'renewable', build:16e6, cap:700_000,   op:0.35e6,fuel:0, co2:0, size:1, h:40,  color:'#3f8fb0', water:true, firm:true, blurb:'Firm clean power for less than a gas plant — if you have the river.', tiles:['water'] },
   nuclear:  { name:'Nuclear',        cat:'renewable', build:120e6,cap:8_000_000, op:5e6,   fuel:0, co2:0, size:3, h:150, color:'#9fb0c4', locked:true, firm:true, blurb:'One plant can carry a whole city. Needs a policy fight and 3x3 of land.', tiles:['industrial','grass'] },
 
   gas:      { name:'Natural Gas',    cat:'fossil', build:30e6, cap:6_400_000, op:1e6,  fuel:14e6, co2:2_624_000, size:2, h:100, color:'#8a93a3', firm:true, blurb:'Cheap to build and expensive to run. The default answer to a shortfall.', tiles:['industrial','grass'] },
@@ -94,7 +94,7 @@ const PLANTS = {
   oil:      { name:'Oil / Diesel',   cat:'fossil', build:10e6, cap:800_000,   op:0.5e6,fuel:5e6,  co2:680_000,   size:1, h:80,  color:'#6e5a4a', firm:true, blurb:'The cheapest thing you can put up in a hurry. Nothing else to like.', tiles:['industrial','grass'] },
 };
 // non-plant building sprites
-/* Non-plant buildings. Everything except the data centre is fabric: it draws no
+/* Non-plant buildings. Everything except the data center is fabric: it draws no
    power of its own and carries no simulation state, it exists so that a grown
    block looks like a neighbourhood instead of a field of identical houses.
    `res` marks the ones that count as housing for the demand model. */
@@ -121,14 +121,14 @@ const TILE_COLORS = {
 const POLICIES = [
   { id:'lights',   name:'Lights-Off Campaign',      cost:1e6,  annual:0,     demand:-0.02, morale:2,  tag:'green',  desc:'Public education to cut household waste. Cheap, small impact.' },
   { id:'code',     name:'Building Energy Code',     cost:5e6,  annual:0,     demand:-0.04, morale:1,  tag:'green',  desc:'Efficiency standards lower demand from new construction.' },
-  { id:'ev',       name:'EV Incentives',            cost:8e6,  annual:0,     demand:-0.01, morale:3,  tag:'green',  desc:'Shifts load toward daytime solar hours; modest demand cut.' },
+  { id:'ev',       name:'EV Incentives',            cost:8e6,  annual:0,     demand:-0.01, morale:3,  tag:'green',  desc:'Managed charging moves load into daylight, easing the night.', loadShift:0.07 },
   { id:'carbon',   name:'Carbon Tax',               cost:0,    annual:10e6,  demand:0,     morale:-3, tag:'yellow', desc:'Generates revenue, but unpopular and politically risky.' },
   { id:'weather',  name:'Weatherization',           cost:15e6, annual:0,     demand:-0.08, morale:8,  tag:'green',  desc:'Insulation for low-income homes. Big demand cut, big morale gain.' },
-  { id:'greendc',  name:'Green DC Incentive',       cost:0,    annual:-5e6,  demand:0,     morale:0,  tag:'yellow', desc:'Attracts data centers (+growth) that must run on renewables.', dcBonus:0.05 },
+  { id:'greendc',  name:'Green DC Incentive',       cost:0,    annual:-5e6,  demand:0,     morale:0,  tag:'yellow', desc:'Attracts data centers that must run clean — see the growth outlook.' },
   { id:'response', name:'Demand Response',          cost:3e6,  annual:0,     demand:0,     morale:0,  tag:'green',  desc:'Shave 12% off peak deficit — a buffer against blackouts.', peakShave:0.12 },
-  { id:'rate',     name:'Rate Assistance',          cost:0,    annual:-8e6,  demand:0,     morale:5,  tag:'yellow', desc:'Subsidizes bills for low income; softens price-related anger.', moraleBuffer:true },
+  { id:'rate',     name:'Rate Assistance',          cost:0,    annual:-8e6,  demand:0,     morale:5,  tag:'yellow', desc:'Subsidizes bills for low income; softens anger about the RATE only.', moraleBuffer:true },
   { id:'nuclear',  name:'Nuclear Approval',         cost:10e6, annual:0,     demand:0,     morale:-5, tag:'red',    desc:'Overcome NIMBY politics to unlock nuclear plants in the menu.', unlockNuclear:true },
-  { id:'coalban',  name:'Coal Phase-Out Law',       cost:0,    annual:5e6,   demand:0,     morale:-2, tag:'yellow', desc:'Bans new coal and penalizes existing plants over time.', banCoal:true },
+  { id:'coalban',  name:'Coal Phase-Out Law',       cost:0,    annual:5e6,   demand:0,     morale:-2, tag:'yellow', desc:'Bans new coal, and levies a rising charge on the plants you keep.', banCoal:true },
 ];
 
 /* ------------------- WHAT A PLANT IS ACTUALLY FOR ----------------------
@@ -261,11 +261,14 @@ function newState(cityKey){
     targetHeldYears:0,          // consecutive clean years at/above the target
     homeSprites:0, dcSprites:0, dcRate:c.r_dc, homeRate:c.r_homes,
     homesNow:c.homes_start, dcsNow:c.dc_start, blackoutYear:0,
+    // banks arrive 60% charged: a battery bought at dusk that could do nothing
+    // until the following noon would read as broken rather than as empty
     batterySoC:0.6, batteryStore:0, batteryDispatch:0,
     // renewable fraction of the energy currently in the bank (see recalcGeneration)
     batteryClean:1,
     smog:newSmog(), smogExposure:0, smogPeak:0,
     policies:new Set(), policyAnnual:0, peakShave:0, moraleBuffer:false,
+    loadShift:0, coalPenalty:0,
     bankruptYears:0, nuclearUnlocked:false, coalBanned:false,
     won:false, over:false, demandScale:1, revenueBase:0,
     // developer-mode overrides (see DEV PANEL section)
@@ -648,25 +651,6 @@ function findSpot(s, p, kind){
 // Prefer empty buildable tiles ADJACENT to existing development so the city
 // grows as a connected, dense core instead of scattering. Favors the most-
 // surrounded openings (fills gaps first). Falls back to a random seed.
-function findGrowthSpot(s, p){
-  const cands = [];
-  for(let row=0; row<GRID-p.size+1; row++){
-    for(let col=0; col<GRID-p.size+1; col++){
-      if(!footprintFree(s, col, row, p.size, p)) continue;
-      let n = 0;
-      for(let dr=-1; dr<=p.size; dr++) for(let dc=-1; dc<=p.size; dc++){
-        const t = s.tiles[row+dr] && s.tiles[row+dr][col+dc];
-        if(t && (t.building || t.occupied)) n++;
-      }
-      if(n > 0) cands.push({ col, row, n });
-    }
-  }
-  if(!cands.length) return findSpot(s, p);   // nothing built yet nearby -> seed
-  cands.sort((a,b)=> b.n - a.n);
-  const top = cands.slice(0, Math.max(1, Math.floor(cands.length*0.25)));
-  return top[Math.floor(Math.random()*top.length)];
-}
-
 /* ----------------------------- ZONING ---------------------------------
    Houses, data centers, and power plants each grow in clusters of their own
    kind. Residential ('res') is kept a few tiles away from industrial ('ind' =
@@ -1031,7 +1015,7 @@ const BIG_KINDS = new Set(['office', 'warehouse', 'datacenter']);
 /* Which building COVERS this tile. placeBuildingObj only hangs the record off
    the origin tile of a footprint and marks the rest merely occupied, so reading
    tile.building answers "does a building start here", not "is there a building
-   here" -- and for a 3x3 data centre those differ on eight tiles out of nine.
+   here" -- and for a 3x3 data center those differ on eight tiles out of nine.
    Every adjacency rule below needs the second question, so it walks back to
    find the origin, the way buildingAt() does for the mouse. */
 const MAX_FOOTPRINT = 3;
@@ -1328,6 +1312,12 @@ function currentDemand(s){
   const c=s.city;
   const dcLive = c.dc_start + s.dcSprites;                // demand counts only DCs that actually opened
   let d = (s.homesNow*c.mwh_home + dcLive*c.mwh_dc) * s.demandScale * s.demandMult;
+  /* Managed EV charging: the same energy, moved into the daylight. Written as a
+     deviation from the day curve's own mean, so it adds nothing to annual
+     consumption and purely changes WHEN the load lands -- more at noon, less in
+     the small hours, which is exactly the help a solar-heavy grid needs and
+     exactly what the policy card claims. */
+  if(s.loadShift) d *= 1 + s.loadShift * (dayAmount(yearPhase(s)) - SOLAR_DUTY);
   return { d, homes:s.homesNow, dcs:s.dcsNow };
 }
 function annualCosts(s){
@@ -1337,6 +1327,8 @@ function annualCosts(s){
     if(b.kind!=='plant') continue;
     const p=PLANTS[b.plant];
     total += p.op*b.capRatio + p.fuel*b.capRatio*s.fuelMult;
+    // the Phase-Out Law's rising levy on the coal you chose to keep
+    if(b.plant==='coal' && s.coalPenalty) total += p.op*b.capRatio*s.coalPenalty;
   }
   return total;
 }
@@ -1345,8 +1337,8 @@ function update(dt){
   if(S.over) return;
   const eff = S.paused ? 0 : dt*S.speed;
   S.time += eff;
-  // animate building pop-in
-  for(const b of S.buildings) if(b.scale<1){ b.scale=Math.min(1,b.scale+dt*3); }
+  // animate building pop-in — on the game clock, so a paused game is a still
+  for(const b of S.buildings) if(b.scale<1){ b.scale=Math.min(1,b.scale+eff*3); }
 
   // compound growth at the current (factor-driven) rates
   const g = eff/YEAR_SECONDS;
@@ -1545,6 +1537,7 @@ function yearEnd(){
   // smog first: growth is scored against it, and morale reads it below
   updateSmog(S);
   if(window.R3D && R3D.setSmog) R3D.setSmog(S);   // repaint the ground
+  miniGroundFor = null;                            // ...and the minimap's copy of it
   if(S.smogExposure > 0.28)
     log(`Smog is settling over the neighbourhoods downwind of your fossil plants `
       +`(${Math.round(S.smogExposure*100)}% exposure). The land is drying out and nobody is moving in.`, 'bad');
@@ -1565,13 +1558,14 @@ function yearEnd(){
     // DC growth permanently in expensive cities like NYC/LA/SF)
     if(S.price>S.city.baseline) r -= (S.price-S.city.baseline)*3.0;
     else r += (S.city.baseline-S.price)*2.0;
-    r += (S.renewPct - 0.5) * 0.04;            // clean grids attract tech tenants
+    // the year's delivered share, not whatever the meter read on the frame the
+    // year happened to tick over -- that is the figure the tenants would see
+    r += (share - 0.5) * 0.04;                 // clean grids attract tech tenants
     r -= outage * 0.15;                        // DCs demand reliability above all
     if(S.policies.has('greendc')) r += 0.05;
     S.dcRate = Math.max(0, r) * gate;
   }
   S.blackoutYear = 0;
-  saveGame();                  // autosave at every year boundary
   log(`Growth outlook — housing ${(S.homeRate>=0?'+':'')}${(S.homeRate*100).toFixed(1)}%/yr, data centers +${(S.dcRate*100).toFixed(1)}%/yr.`);
 
   /* Economics -- the GDD's "revenue = units sold x price", rescaled so the money
@@ -1594,7 +1588,11 @@ function yearEnd(){
   updateMorale(outage);
 
   // coal phase-out penalty
-  if(S.coalBanned) S.morale = clamp(S.morale-0.5,0,100);
+  if(S.coalBanned){
+    S.morale = clamp(S.morale-0.5,0,100);
+    // "over time": the levy compounds, so keeping coal gets steadily dearer
+    S.coalPenalty = Math.min(3, S.coalPenalty + 0.35);
+  }
 
   // bankruptcy (disabled in dev mode)
   if(S.budget<0 && !S.dev.noBankrupt){ S.bankruptYears++; if(S.bankruptYears>=2)
@@ -1604,11 +1602,11 @@ function yearEnd(){
   // deadline countdown — the target year used to arrive with no warning at all
   const left = S.city.year_target - S.year;
   if(!S.won && left>=0 && left<=3){
-    const gap = S.city.target - (S.yearRenewShare||S.renewPct);
-    if(left===0) log(`FINAL YEAR — ${Math.round((S.yearRenewShare||S.renewPct)*100)}% of the `
+    const gap = S.city.target - shareOr(S.renewPct);
+    if(left===0) log(`FINAL YEAR — ${Math.round(shareOr(S.renewPct)*100)}% of the `
       +`${Math.round(S.city.target*100)}% target. This is your last chance.`, 'bad');
     else log(`${left} year${left>1?'s':''} to the deadline — `
-      +`${Math.round((S.yearRenewShare||S.renewPct)*100)}% of ${Math.round(S.city.target*100)}%`
+      +`${Math.round(shareOr(S.renewPct)*100)}% of ${Math.round(S.city.target*100)}%`
       +`${gap>0?`, ${Math.round(gap*100)} points short`:''}.`, gap>0?'warn':'good');
   }
 
@@ -1616,6 +1614,10 @@ function yearEnd(){
   log(`Year ${S.year}: revenue ${fmtMoney(revenue)}, costs ${fmtMoney(costs)} → net ${sign}${fmtMoney(Math.abs(net))}. `
      +`Renewable ${(share*100).toFixed(0)}% of energy delivered.`, net>=0?'good':'bad');
   if(S.fuelMult>1.15) log(`Fuel prices are running hot (×${S.fuelMult.toFixed(2)}) — fossil plants cost more this year.`, 'warn');
+  /* Autosave LAST. It used to run in the middle of yearEnd, before morale, the
+     coal levy and the bankruptcy check had been applied, so a reload replayed
+     the year's ending from a half-scored state. */
+  saveGame();
 }
 
 /* MORALE
@@ -1634,6 +1636,14 @@ function yearEnd(){
 
    Called once a year from yearEnd(), after the outage total for the year is
    known and before it is cleared. */
+/* A city that delivered no renewable energy at all last year has a share of
+   zero, and `S.yearRenewShare || fallback` treated that as "no data" and
+   quietly substituted the live reading -- flattering exactly the city that
+   deserved it least. */
+function shareOr(fallback){
+  return Number.isFinite(S.yearRenewShare) ? S.yearRenewShare : fallback;
+}
+
 function updateMorale(outage){
   if(S.dev.freezeMorale){ S.moraleWhy = null; return; }
   const ratio = S.price/S.city.baseline;
@@ -1702,7 +1712,8 @@ function endStats(){
   const rows = [];
   const row = (k, v, cls) => rows.push(`<span>${k}</span><b class="${cls||''}">${v}</b>`);
 
-  row('Years run', `${S.year} of ${S.city.year_target}`);
+  // S.year has already ticked past the year that ended the run
+  row('Years run', `${Math.min(S.year, S.city.year_target)} of ${S.city.year_target}`);
   row('Renewable share',
       `${Math.round(S.renewStart*100)}% → ${Math.round(share*100)}%`,
       share >= tgt ? 'good' : 'bad');
@@ -1787,7 +1798,9 @@ function tryDemolish(tile){
   if(!b) return;
   const isPlant=b.kind==='plant';
   const def=isPlant?PLANTS[b.plant]:SPRITES[b.kind];
-  const cost=isPlant?(def.build*0.20):0;
+  // 20% of what this plant actually is, not of the catalogue entry: a starting
+  // plant built at a fraction of nameplate should not cost a full one to retire
+  const cost=isPlant?(def.build*0.20*(b.capRatio||1)):0;
   if(isPlant && S.budget<cost){ log(`Can't afford demolition (${fmtMoney(cost)}).`,'bad'); return; }
   S.budget-=cost;
   // free tiles
@@ -1795,8 +1808,17 @@ function tryDemolish(tile){
     const t=S.tiles[b.row+dr]&&S.tiles[b.row+dr][b.col+dc];
     if(t){ t.occupied=false; t.bgroup=null; if(dr===0&&dc===0)t.building=null; }
   }
+  /* Keep the sprite counters honest. dcSprites feeds currentDemand() directly,
+     so bulldozing a data center used to leave its 250,000 MWh/yr on the grid
+     for the rest of the campaign -- an invisible load you were billed for and
+     could never get rid of. homeSprites only gates how many house sprites the
+     growth model has placed, but letting it drift means the map and the model
+     disagree about how built-out the city is. */
+  if(b.kind==='datacenter') S.dcSprites = Math.max(0, S.dcSprites-1);
+  else if(RES_KINDS.has(b.kind)) S.homeSprites = Math.max(0, S.homeSprites-1);
   S.buildings = S.buildings.filter(x=>x!==b);
   R3D.removeBuilding(b);
+  S.demand = currentDemand(S).d;      // the load list changed; re-read it now
   recalcGeneration(S);
   if(isPlant) log(`${def.name} demolished (−${fmtMoney(cost)} decommissioning).`, 'warn');
   refreshBuildMenu();
@@ -1844,7 +1866,7 @@ function serializeState(s){
        blackoutTimer likewise: without it, reloading reset the prolonged-blackout
        countdown and a city could sit in permanent deficit forever. */
     yrGen:s.yrGen, yrRenew:s.yrRenew, blackoutTimer:s.blackoutTimer,
-    batteryClean:s.batteryClean,
+    batteryClean:s.batteryClean, loadShift:s.loadShift, coalPenalty:s.coalPenalty,
     // sparse: a clean map stores nothing, and a smoggy one stores a few hundred
     // bytes rather than sixteen hundred zeroes
     smog:(()=>{ const out=[]; for(let i=0;i<s.smog.length;i++)
@@ -1937,7 +1959,7 @@ function restoreState(d){
     'blackoutYear','bankruptYears','targetHeldYears','yearRenewShare','peakShave','moraleBuffer','nuclearUnlocked','coalBanned',
     'co2Start','renewStart','smogExposure','smogPeak',
     'yrRevenue','yrCosts','yrPolicy','yrSold','yrHours',
-    'yrGen','yrRenew','blackoutTimer','batteryClean'];
+    'yrGen','yrRenew','blackoutTimer','batteryClean','loadShift','coalPenalty'];
   for(const k of scalars) if(Number.isFinite(d[k]) || typeof d[k]==='boolean') s[k]=d[k];
   s.smog = newSmog();
   // pairs, so an odd-length array would read undefined and poison the field
@@ -1965,6 +1987,7 @@ function passPolicy(pol){
   S.demandMult *= (1+ (pol.demand||0));
   S.morale = clamp(S.morale + (pol.morale||0), 0, 100);
   if(pol.peakShave) S.peakShave += pol.peakShave;
+  if(pol.loadShift) S.loadShift += pol.loadShift;
   if(pol.moraleBuffer) S.moraleBuffer=true;
   if(pol.unlockNuclear) S.nuclearUnlocked=true;
   if(pol.banCoal) S.coalBanned=true;
@@ -2030,7 +2053,7 @@ function liveOutput(b){
 
 const HOUSE_LABEL = { home:'Detached house', townhouse:'Townhouse', apartment:'Apartment block',
   shop:'Corner shop', civic:'School', office:'Office tower', warehouse:'Warehouse',
-  datacenter:'Data centre' };
+  datacenter:'Data center' };
 
 function inspectHTML(b){
   const row=(k,v)=>`<div class="insp-row"><span>${k}</span><b>${v}</b></div>`;
@@ -2138,7 +2161,11 @@ function updateInspect(){
   // -- "will it go here" is -- so the terrain panel wins in that mode.
   const html = (b && !busy) ? inspectHTML(b) : (S.hover ? terrainHTML(S.hover) : null);
   if(!html || !S.hoverPx){ el.classList.add('hidden'); return; }
-  el.innerHTML = html;
+  /* Only touch the DOM when the text actually changed. Reassigning innerHTML
+     every frame reparsed the panel and forced a layout for offsetWidth below,
+     sixty times a second, for a tooltip that changes when the cursor moves to
+     a different tile. */
+  if(html !== el._html){ el.innerHTML = html; el._html = html; }
   el.classList.remove('hidden');
   // keep it inside the map: flip to the other side of the cursor near an edge
   const wrap = el.parentElement.getBoundingClientRect();
@@ -2172,15 +2199,34 @@ function syncAffordability(){
   }
 }
 
-/* ----------------------------- MINIMAP --------------------------------- */
-function renderMini(){
+/* ----------------------------- MINIMAP ---------------------------------
+   The terrain never changes once a city is built, but this used to repaint all
+   sixteen hundred tiles of it sixty times a second underneath a handful of
+   building dots. The ground is drawn once into an offscreen canvas and blitted;
+   only the buildings and the camera quad are live. Smog repaints the ground
+   layer, which happens once a year. */
+let miniGround = null, miniGroundFor = null;
+function paintMiniGround(){
   const w=mini.width,h=mini.height;
-  mctx.fillStyle='#1a2a1e'; mctx.fillRect(0,0,w,h);
+  if(!miniGround){ miniGround = document.createElement('canvas'); }
+  miniGround.width = w; miniGround.height = h;
+  const g = miniGround.getContext('2d');
+  g.fillStyle='#1a2a1e'; g.fillRect(0,0,w,h);
   const cell=Math.min(w/GRID,h/GRID);
   for(let r=0;r<GRID;r++)for(let c=0;c<GRID;c++){
-    const t=S.tiles[r][c];
-    mctx.fillStyle = t.building?(t.building.kind==='plant'?'#ffd96b':'#cf8'):shadeMini(t.type);
-    mctx.fillRect(c*cell, r*cell, cell, cell);
+    g.fillStyle = shadeMini(S.tiles[r][c].type);
+    g.fillRect(c*cell, r*cell, cell, cell);
+  }
+  miniGroundFor = S;
+}
+function renderMini(){
+  const w=mini.width,h=mini.height;
+  const cell=Math.min(w/GRID,h/GRID);
+  if(miniGroundFor !== S || !miniGround) paintMiniGround();
+  mctx.drawImage(miniGround, 0, 0);
+  for(const b of S.buildings){
+    mctx.fillStyle = b.kind==='plant' ? '#ffd96b' : '#cf8';
+    mctx.fillRect(b.col*cell, b.row*cell, cell*(b.size||1), cell*(b.size||1));
   }
   /* Where the camera is looking. Without it the minimap was a decoration: it
      showed the same picture whatever the main view was doing, so it could not
@@ -2221,7 +2267,7 @@ function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
    yellow sun, blue water, green earth, grey gas, black coal. */
 const MIX_COLORS = {
   solar:'#e8b33a', rooftop:'#f2cf72', wind:'#8fc7e8', hydro:'#3f8fb0',
-  micro_hydro:'#3f8fb0', geothermal:'#6e9c58', nuclear:'#b48ec9',
+  geothermal:'#6e9c58', nuclear:'#b48ec9',
   battery:'#caa64a', gas:'#8a93a3', natural_gas:'#8a93a3', peaker:'#a8adb6',
   coal:'#4a4a52', oil:'#6e5a4a', other:'#9a8c78',
 };
@@ -2229,7 +2275,7 @@ const MIX_COLORS = {
    name is still on the row's title attribute. */
 const MIX_LABELS = {
   solar:'Solar', rooftop:'Rooftop', wind:'Wind', hydro:'Hydro',
-  micro_hydro:'Hydro', geothermal:'Geotherm', nuclear:'Nuclear',
+  geothermal:'Geotherm', nuclear:'Nuclear',
   battery:'Battery', gas:'Gas', natural_gas:'Gas',
   peaker:'Peaker', coal:'Coal', oil:'Oil', other:'Imported',
 };
@@ -2416,6 +2462,22 @@ function log(msg, cls){
     + (l.n>1?` <b class="log-x">x${l.n}</b>`:'') + `</div>`).join('');
 }
 
+/* Switch the bottom bar. Named rather than inlined in the click handler
+   because Escape has to leave the Demolish tab as well as the demolish mode,
+   and two copies of this is how the tab strip and the actual mode drift apart. */
+function setTab(name){
+  if(!S) return;
+  S.tab = name;
+  document.querySelectorAll('.tab').forEach(x=>{
+    const on = x.dataset.tab===name;
+    x.classList.toggle('active', on);
+    x.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  if(name==='demolish') S.placeMode='demolish';
+  else if(S.placeMode==='demolish') S.placeMode=null;
+  updatePlaceHint(); refreshBuildMenu();
+}
+
 /* ----------------------------- BUILD MENU ------------------------------ */
 function refreshBuildMenu(){
   const wrap=document.getElementById('build-items');
@@ -2600,7 +2662,11 @@ function setupInput(){
       if(Math.hypot(p.x-startX, p.y-startY) > DRAG_SLOP){
         dragMoved = true; canvas.classList.add('grabbing');
       }
-      R3D.pan(lastX, lastY, p.x, p.y);
+      /* Pan only once the gesture has been recognised as a drag. This used to
+         run unconditionally, so the two or three pixels of hand-jitter in an
+         ordinary click slid the map under the cursor every single time you
+         placed a building. */
+      if(dragMoved){ R3D.pan(lastX, lastY, p.x, p.y); }
       lastX = p.x; lastY = p.y;
       S.hover = screenToTile(p.x, p.y);
     } else if(dragId===null){
@@ -2674,14 +2740,21 @@ function setupInput(){
        guard, so pressing it on the title screen threw on `S.placeMode` -- once
        per keypress, before the player had even chosen a city. */
     if(!S || S.over) return;
-    if(e.key==='Escape'){ S.placeMode=null; updatePlaceHint(); refreshBuildMenu(); return; }
+    if(e.key==='Escape'){
+      /* Leaving Demolish selected in the tab strip after Esc had turned the
+         mode off left the interface claiming a mode the game was no longer in. */
+      if(S.tab==='demolish') setTab('renewable');
+      S.placeMode=null; updatePlaceHint(); refreshBuildMenu(); return;
+    }
     if(PAN_KEYS[k]){ held.add(k); e.preventDefault(); return; }
     if(k==='='||k==='+'){ e.preventDefault(); zoomCenter(1.15); return; }
     if(k==='-'||k==='_'){ e.preventDefault(); zoomCenter(0.87); return; }
     if(k==='c'){ e.preventDefault(); R3D.centerOn(); return; }
     if('01234'.includes(k) && !e.ctrlKey && !e.metaKey){
       e.preventDefault();
-      const sp = k==='3' ? 4 : +k;             // keys 0,1,2,4 map directly; 3 -> 4x
+      // 0/1/2/4 are the four speeds; 3 is accepted as a synonym for 4 because
+      // it is between them on the keyboard and people reach for it
+      const sp = k==='3' ? 4 : +k;
       setSpeed(sp);
     }
   });
@@ -2711,12 +2784,7 @@ function setupInput(){
   window.addEventListener('pagehide', saveGame);   // covers refresh and tab close
 
   // tabs
-  document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
-    document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
-    t.classList.add('active'); S.tab=t.dataset.tab;
-    if(S.tab==='demolish'){ S.placeMode='demolish'; } else if(S.placeMode==='demolish'){ S.placeMode=null; }
-    updatePlaceHint(); refreshBuildMenu();
-  });
+  document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>setTab(t.dataset.tab));
   // speed
   document.querySelectorAll('.spd').forEach(b=>b.onclick=()=>setSpeed(+b.dataset.speed));
   // price slider
@@ -3119,15 +3187,23 @@ window.addEventListener('DOMContentLoaded',()=>{
   };
   requestAnimationFrame(loop);
   // debug/screenshot hooks: ?city=reno&t=4 jumps straight into a game
+  /* Debug hooks, and therefore untrusted input -- these end up in shared links.
+     A negative or absurd ?t used to be written straight into S.time, which
+     fired DEADLINE MISSED before the first frame; a bad ?px collapsed the
+     upscale to 1 instead of leaving it at the default 2. */
   const q=new URLSearchParams(location.search);
-  if(q.get('px')) R3D.setPixelScale(+q.get('px'));   // ?px=3 = chunkier pixels
+  const numArg=(name, lo, hi, dflt)=>{
+    const v = parseFloat(q.get(name));
+    return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : dflt;
+  };
+  if(q.has('px')) R3D.setPixelScale(numArg('px', 1, 6, 2));
   if(q.get('city') && CITIES[q.get('city')]){
     startGame(q.get('city'));
-    if(q.get('t')) S.time=+q.get('t')||0;
+    if(q.has('t')) S.time = numArg('t', 0, (S.city.year_target||20)*YEAR_SECONDS, 0);
     if(q.has('pause')){ S.paused=true; syncSpeedButtons(0); }
     if(q.get('zoom')){
       const wrap=document.getElementById('map-wrap');
-      R3D.zoomAt(wrap.clientWidth/2, wrap.clientHeight/2, +q.get('zoom')||1);
+      R3D.zoomAt(wrap.clientWidth/2, wrap.clientHeight/2, numArg('zoom', 0.2, 5, 1));
     }
   }
   if(q.has('dev')) toggleDev(true);
