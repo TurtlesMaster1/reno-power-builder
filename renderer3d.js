@@ -1357,6 +1357,29 @@ const R3D = (() => {
     if (col < 0 || row < 0 || col >= GRIDN || row >= GRIDN) return null;
     return { col, row };
   }
+  /* The four corners of the canvas, unprojected onto the ground, in tile
+     coordinates. Under a 45-degree yaw the visible region is a diamond in tile
+     space, not an axis-aligned box, so the minimap has to draw the real quad —
+     and reusing the same unprojection the mouse uses means it cannot drift out
+     of agreement with what clicking actually hits. Corners can fall off the
+     ground plane entirely when zoomed out, so they are not clamped here. */
+  function viewQuad() {
+    const w = canvas.clientWidth || canvas.width, h = canvas.clientHeight || canvas.height;
+    const out = [];
+    for (const [x, y] of [[0, 0], [w, 0], [w, h], [0, h]]) {
+      const g = groundPoint(x, y);
+      if (!g) return null;
+      out.push({ col: g.x + GRIDN / 2, row: g.z + GRIDN / 2 });
+    }
+    return out;
+  }
+
+  // centre the camera on a tile — the minimap's click target
+  function lookAtTile(col, row) {
+    CAM.tx = worldX(col); CAM.tz = worldZ(row);
+    updateCamera();
+  }
+
   const _p0 = new THREE.Vector3(), _p1 = new THREE.Vector3();
   function pan(x0, y0, x1, y1) {
     if (!groundPoint(x0, y0, _p0) || !groundPoint(x1, y1, _p1)) return;
@@ -1566,5 +1589,6 @@ const R3D = (() => {
   return {
     init, ready, resize, buildWorld, addBuilding, removeBuilding, refreshBuilding,
     pickTile, pan, zoomAt, centerOn, setHover, render, setPixelScale,
+    viewQuad, lookAtTile,
   };
 })();

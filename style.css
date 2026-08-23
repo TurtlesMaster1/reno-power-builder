@@ -293,6 +293,8 @@ body{
   width:100%; height:auto; border-radius:var(--r-sm); display:block;
   background:#2a1c10; border:2px solid var(--wood-dark);
   image-rendering:pixelated;
+  /* it steers the camera, so it has to advertise that it is clickable */
+  cursor:crosshair; touch-action:none;
 }
 
 .metric{ display:flex; align-items:center; gap:9px; margin-bottom:9px; }

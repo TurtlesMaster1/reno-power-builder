@@ -1482,12 +1482,26 @@ function updateInspect(){
 /* ----------------------------- MINIMAP --------------------------------- */
 function renderMini(){
   const w=mini.width,h=mini.height;
-  mctx.fillStyle='#0a0e18'; mctx.fillRect(0,0,w,h);
+  mctx.fillStyle='#2a1c10'; mctx.fillRect(0,0,w,h);
   const cell=Math.min(w/GRID,h/GRID);
   for(let r=0;r<GRID;r++)for(let c=0;c<GRID;c++){
     const t=S.tiles[r][c];
     mctx.fillStyle = t.building?(t.building.kind==='plant'?'#ffd96b':'#cf8'):shadeMini(t.type);
     mctx.fillRect(c*cell, r*cell, cell, cell);
+  }
+  /* Where the camera is looking. Without it the minimap was a decoration: it
+     showed the same picture whatever the main view was doing, so it could not
+     answer the one question a minimap is for — which part of this am I looking
+     at. Under a 45-degree yaw the visible region is a diamond, so this is the
+     real unprojected quad rather than a box. */
+  const q = R3D.viewQuad && R3D.viewQuad();
+  if(q){
+    mctx.beginPath();
+    mctx.moveTo(q[0].col*cell, q[0].row*cell);
+    for(let i=1;i<4;i++) mctx.lineTo(q[i].col*cell, q[i].row*cell);
+    mctx.closePath();
+    mctx.strokeStyle='rgba(0,0,0,.65)'; mctx.lineWidth=3; mctx.stroke();
+    mctx.strokeStyle='#fff3da';         mctx.lineWidth=1; mctx.stroke();
   }
 }
 function shadeMini(type){ return TILE_COLORS[type]||'#555'; }
@@ -1847,6 +1861,29 @@ function setupInput(){
   canvas.addEventListener('pointerleave', ()=>{ if(dragId===null && S){ S.hover=null; S.hoverPx=null; } });
   // right-click is a camera gesture here, not a context menu
   canvas.addEventListener('contextmenu', e=>e.preventDefault());
+
+  /* The minimap is a control, not a picture: click or drag anywhere on it to
+     put the camera there. Pointer capture means a drag that leaves the canvas
+     keeps steering instead of stopping at the edge. */
+  {
+    const jump = e => {
+      if(!S) return;
+      const r = mini.getBoundingClientRect();
+      const cell = Math.min(mini.width, mini.height) / GRID;
+      const col = ((e.clientX - r.left) / r.width  * mini.width)  / cell;
+      const row = ((e.clientY - r.top)  / r.height * mini.height) / cell;
+      if(col<0 || row<0 || col>=GRID || row>=GRID) return;
+      R3D.lookAtTile(col, row);
+    };
+    let miniDrag = false;
+    mini.addEventListener('pointerdown', e=>{
+      miniDrag = true; mini.setPointerCapture(e.pointerId); jump(e); e.preventDefault();
+    });
+    mini.addEventListener('pointermove', e=>{ if(miniDrag) jump(e); });
+    const stop = e=>{ miniDrag=false; try{ mini.releasePointerCapture(e.pointerId); }catch(err){} };
+    mini.addEventListener('pointerup', stop);
+    mini.addEventListener('pointercancel', stop);
+  }
 
   canvas.addEventListener('wheel',e=>{
     e.preventDefault();

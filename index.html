@@ -17,7 +17,7 @@
 <!-- Cache-busting version. Browsers hold on to these files hard: without a
      changing query a returning player (or you, mid-edit) silently keeps running
      the previous build. Bump RPB_V on every release. -->
-<link rel="stylesheet" href="style.css?v=10" />
+<link rel="stylesheet" href="style.css?v=11" />
 </head>
 <body>
 
@@ -69,7 +69,9 @@
   <aside id="sidebar">
     <div class="side-block">
       <div class="side-label">City map</div>
-      <canvas id="minimap" width="180" height="120"></canvas>
+      <!-- square, because the board is: at 180x120 a third of the canvas was
+           dead black margin the map could never reach -->
+      <canvas id="minimap" width="160" height="160" title="Click to jump the camera here"></canvas>
     </div>
 
     <div class="side-block">
@@ -150,8 +152,8 @@
 </div>
 
 <script src="lib/three.min.js"></script>
-<script src="tiles_data.js?v=10"></script>
-<script src="renderer3d.js?v=10"></script>
-<script src="game.js?v=10"></script>
+<script src="tiles_data.js?v=11"></script>
+<script src="renderer3d.js?v=11"></script>
+<script src="game.js?v=11"></script>
 </body>
 </html>
