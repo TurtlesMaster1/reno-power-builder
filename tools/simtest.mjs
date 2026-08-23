@@ -87,7 +87,7 @@ function loadGame() {
       annualCosts, PLANTS, CITIES, POLICIES, RENEW_SOURCES, YEAR_SECONDS,
       placeBuildingObj, findZonedSpot, bgroupOf, tryPlace, tryDemolish, footprintFree,
       serializeState, restoreState, getSolarMult, windProfile, SOLAR_DUTY,
-      DAY_START, DAY_END, updateSmog, smogAt, GRID,
+      DAY_START, DAY_END, updateSmog, smogAt, GRID, densifyCore, RES_KINDS,
       get S(){ return S; }, set S(v){ S = v; } };
     globalThis.__api.reseed = globalThis.__reseed;
   `, ctx, { filename: 'game.js' });
@@ -408,6 +408,73 @@ const WIND_U = (() => { const l = Math.hypot(-38, 15); return { x: -38 / l, z: 1
   check('and the city grows more slowly under the plume',
     up.S.homesNow < down.S.homesNow,
     `homes after 8 years: upwind ${M(up.S.homesNow)}, downwind ${M(down.S.homesNow)}`);
+}
+
+/* ---- 4d. the town has to grow into something believable ----
+   Two long-standing eyesores: a glass office tower landing in the middle of a
+   street of bungalows -- which happened constantly, because the densest and
+   most central blocks score best for BOTH -- and a detached house being
+   replaced by a twenty-four-flat block in a single step. */
+console.log('\nThe town grows into something believable:');
+{
+  if (api.reseed) api.reseed(0x4c1d99);
+  api.S = api.newState('reno');
+  const S = api.S;
+  S.dev.noBankrupt = true; S.budget = 1e12;
+  for (let i = 0; i < api.YEAR_SECONDS * 30 * 14; i++) { api.update(1 / 30); if (S.over) break; }
+
+  const BIG = new Set(['office', 'warehouse', 'datacenter']);
+  const at = (c, r) => (S.tiles[r] && S.tiles[r][c] && S.tiles[r][c].building) || null;
+  let clashes = 0, bigs = 0;
+  for (const b of S.buildings) {
+    if (!BIG.has(b.kind)) continue;
+    bigs++;
+    const sz = b.size || 1;
+    outer:
+    for (let r = b.row - 1; r < b.row + sz + 1; r++)
+      for (let c = b.col - 1; c < b.col + sz + 1; c++) {
+        const n = at(c, r);
+        if (n && n.kind === 'home') { clashes++; break outer; }
+      }
+  }
+  check('no office or warehouse backs onto a detached house',
+    clashes === 0, `${clashes} of ${bigs} big buildings after 14 years`);
+  check('and the town built some anyway', bigs >= 2,
+    `${bigs} offices/warehouses/data centres`);
+}
+{
+  // the density ladder: one rung per pass, never house straight to flats
+  if (api.reseed) api.reseed(0x4c1d99);
+  api.S = api.newState('reno');
+  const S = api.S;
+  // Clear the seeded fabric: the city starts with townhouses and flats already
+  // on the board, and this is a question about what ONE rung of the ladder does
+  // to a street of detached houses.
+  for (const b of S.buildings) if (api.RES_KINDS.has(b.kind)) {
+    for (let dr = 0; dr < (b.size || 1); dr++) for (let dc = 0; dc < (b.size || 1); dc++) {
+      const t = S.tiles[b.row + dr][b.col + dc];
+      t.occupied = false; t.bgroup = null; t.building = null;
+    }
+  }
+  S.buildings = S.buildings.filter(b => !api.RES_KINDS.has(b.kind));
+  // a solid block of detached houses with enough neighbours to qualify
+  for (let r = 16; r < 22; r++) for (let c = 16; c < 22; c++) {
+    const t = S.tiles[r][c];
+    if (!t.street && !t.building && !t.occupied && t.type !== 'water')
+      api.placeBuildingObj(S, c, r, 'home', null);
+  }
+  const count = (k) => S.buildings.filter(b => b.kind === k).length;
+  const before = { home: count('home'), townhouse: count('townhouse'), apartment: count('apartment') };
+  api.densifyCore(S, 6);
+  const mid = { home: count('home'), townhouse: count('townhouse'), apartment: count('apartment') };
+  check('densifying a street of houses makes townhouses, not tower blocks',
+    before.home - mid.home === 6 && mid.townhouse === 6 && mid.apartment === 0,
+    `one pass over ${before.home} detached houses: ${mid.home} homes, ` +
+    `${mid.townhouse} townhouses, ${mid.apartment} flats`);
+  api.densifyCore(S, 6);
+  const after = { home: count('home'), townhouse: count('townhouse'), apartment: count('apartment') };
+  check('and the townhouses go up next', after.apartment > 0,
+    `two passes: ${after.home} homes, ${after.townhouse} townhouses, ${after.apartment} flats`);
 }
 
 /* ---- 5. a win must actually be reachable ----

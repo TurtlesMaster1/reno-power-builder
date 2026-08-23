@@ -609,12 +609,14 @@ function footprintFree(s, col, row, size, p){
   }
   return true;
 }
-function findSpot(s, p){
+function findSpot(s, p, kind){
   // random scan
   for(let tries=0;tries<400;tries++){
     const col = Math.floor(Math.random()*(GRID-p.size));
     const row = Math.floor(Math.random()*(GRID-p.size));
-    if(footprintFree(s,col,row,p.size,p)) return {col,row};
+    if(!footprintFree(s,col,row,p.size,p)) continue;
+    if(kind && !bigFitsHere(s,col,row,p.size,kind)) continue;
+    return {col,row};
   }
   return null;
 }
@@ -906,6 +908,12 @@ function houseKindFor(s, col, row){
   else if(t.type==='suburban') intensity *= 0.42;               // suburbs stay low-rise
   else if(t.type==='grass' || t.type==='desert') intensity *= 0.58;
 
+  /* Checking the rule only when the tower goes up is half a rule: the tower
+     lands on a clear block and then the town grows bungalows around it, which
+     looks exactly as wrong. A plot backing onto something big is inner-city
+     land, so what gets built there is inner-city housing. */
+  if(nextToBig(s, col, row)) intensity = Math.max(intensity, 0.72);
+
   const r = Math.random();
   // a corner plot on a busy street is where the shop goes
   const corner = (isStreet(s,col-1,row) || isStreet(s,col+1,row))
@@ -914,7 +922,8 @@ function houseKindFor(s, col, row){
   if(intensity > 0.62 && r < 0.30) return 'apartment';
   if(intensity > 0.34 && r < 0.34) return 'townhouse';
   if(intensity > 0.50 && r < 0.52) return 'apartment';
-  return 'home';
+  // never a detached house against a tower, whatever the dice said
+  return nextToBig(s, col, row) ? 'townhouse' : 'home';
 }
 
 /* Buildings that occupy a whole 2x2 plot: an office tower downtown, a school
@@ -931,24 +940,37 @@ function bigKindFor(s){
   return null;
 }
 /* Once the fringe runs out of room a real city builds UP, not further out.
-   Converts detached homes in the densest, most central blocks into apartments
-   so demand growth keeps showing on the map after the land is gone. */
+
+   It used to turn a detached house straight into an apartment block, which is
+   the same mistake as dropping a tower on a street of bungalows -- just spread
+   over two years. Blocks go up a rung at a time now: house, townhouse, flats.
+   The densest, most central plots move first and move furthest, so the core
+   climbs the ladder while the fringe is still on the bottom rung, and by the
+   time the core is dense enough for a tower bigFitsHere() will allow one.
+
+   A house that has had rooftop solar fitted is left alone: the player paid for
+   those panels and knocking the house down to replace them is not an upgrade. */
+const DENSIFY_NEXT = { home:'townhouse', townhouse:'apartment' };
 function densifyCore(s, n){
   const hc = housingCentre(s);
   const cands = [];
   for(const b of s.buildings){
-    if(b.kind!=='home' || b.rooftop) continue;             // keep upgraded roofs
+    const next = DENSIFY_NEXT[b.kind];
+    if(!next || b.rooftop) continue;                       // keep upgraded roofs
     const d = Math.hypot(b.col-hc.col, b.row-hc.row);
     const near = clusterScore(s, b.col, b.row, 1, 'house', 2);
     if(near < 5) continue;                                 // only real blocks densify
-    cands.push({b, score: near - d*0.7});
+    // a townhouse in the middle of town is a better candidate for flats than a
+    // bungalow on the edge is for a townhouse, so the core climbs first
+    const rung = b.kind === 'townhouse' ? 4 : 0;
+    cands.push({b, next, score: near + rung - d*0.7});
   }
   if(!cands.length) return 0;
   cands.sort((x,y)=>y.score-x.score);
   let done=0;
   for(const c of cands.slice(0, n)){
-    c.b.kind = 'apartment';
-    R3D.refreshBuilding(s, c.b);
+    c.b.kind = c.next;
+    if(window.R3D) R3D.refreshBuilding(s, c.b);
     done++;
   }
   return done;
@@ -958,7 +980,58 @@ function densifyCore(s, n){
 // (b) prefers to sit beside same-kind buildings, and (c) weighs site
 // desirability (water views, terrain, grid access). Relaxes the keep-out
 // radius if space gets tight, so growth never hard-stalls.
-function findZonedSpot(s, p, group){
+/* Nothing detached may sit shoulder to shoulder with something enormous.
+
+   Growth used to score every 2x2 plot the same way, so an office tower or a
+   warehouse would land in the middle of a street of bungalows -- which is the
+   single most unconvincing thing a generated town can do, and it happened
+   constantly because the densest, most central blocks score best for BOTH. A
+   real block densifies first: the houses become townhouses, the townhouses
+   become flats, and only then does a tower turn up. This is that rule, checked
+   at placement: a big building needs a ring with no detached houses in it.
+   densifyCore() supplies the missing step. */
+const BIG_KINDS = new Set(['office', 'warehouse', 'datacenter']);
+
+/* Which building COVERS this tile. placeBuildingObj only hangs the record off
+   the origin tile of a footprint and marks the rest merely occupied, so reading
+   tile.building answers "does a building start here", not "is there a building
+   here" -- and for a 3x3 data centre those differ on eight tiles out of nine.
+   Every adjacency rule below needs the second question, so it walks back to
+   find the origin, the way buildingAt() does for the mouse. */
+const MAX_FOOTPRINT = 3;
+function buildingCovering(s, col, row){
+  for(let dr=0; dr<MAX_FOOTPRINT; dr++) for(let dc=0; dc<MAX_FOOTPRINT; dc++){
+    const t = s.tiles[row-dr] && s.tiles[row-dr][col-dc];
+    const b = t && t.building;
+    if(b && col < b.col+b.size && row < b.row+b.size) return b;
+  }
+  return null;
+}
+function nextToBig(s, col, row){
+  for(let r=row-1; r<=row+1; r++){
+    if(!s.tiles[r]) continue;
+    for(let c=col-1; c<=col+1; c++){
+      if(!s.tiles[r][c]) continue;
+      const b = buildingCovering(s, c, r);
+      if(b && BIG_KINDS.has(b.kind)) return true;
+    }
+  }
+  return false;
+}
+function bigFitsHere(s, col, row, size, kind){
+  if(!BIG_KINDS.has(kind)) return true;
+  for(let r=row-1; r<row+size+1; r++){
+    if(!s.tiles[r]) continue;
+    for(let c=col-1; c<col+size+1; c++){
+      if(!s.tiles[r][c]) continue;
+      const b = buildingCovering(s, c, r);
+      if(b && b.kind === 'home') return false;
+    }
+  }
+  return true;
+}
+
+function findZonedSpot(s, p, group, kind){
   const myZone = zoneOf(group);
   for(const avoidR of [4,2,1,0]){
     const cands = [];
@@ -967,6 +1040,7 @@ function findZonedSpot(s, p, group){
         if(!footprintFree(s,col,row,p.size,p)) continue;
         if(!p.water && !offStreet(s,col,row,p.size)) continue;   // keep the roads clear
         if(avoidR>0 && !zoneClear(s,col,row,p.size,myZone,avoidR)) continue;
+        if(kind && !bigFitsHere(s,col,row,p.size,kind)) continue;
         // Street frontage is a residential idea: houses line up along a road,
         // power plants are sited by resource and grid access. Applying it to
         // plants as well just shuffled where generation landed for no gain.
@@ -981,7 +1055,12 @@ function findZonedSpot(s, p, group){
     const top = cands.filter(c=>c.score>=cands[0].score-1);  // near-best sites
     return top[Math.floor(Math.random()*top.length)];
   }
-  return findSpot(s, p);                  // last resort: anywhere buildable
+  /* Last resort: anywhere buildable. The keep-out rule for big buildings is NOT
+     relaxed here -- it was, and that is where every remaining tower-next-to-a-
+     bungalow came from. A landmark the town cannot site properly is simply not
+     built this year; there will be another chance next year, by which time the
+     block will have densified. */
+  return findSpot(s, p, kind);
 }
 
 function placeBuildingObj(s, col, row, kind, plantKey, capOverride){
@@ -1302,19 +1381,19 @@ function spawnGrowth(dem){
     if(S.homeSprites % 9 === 0){
       const big = bigKindFor(S);
       if(big){
-        const bs = findZonedSpot(S, {size:2}, 'house');
+        const bs = findZonedSpot(S, {size:2}, 'house', big);
         if(bs) placeBuildingObj(S, bs.col, bs.row, big, null);
       }
     }
   }
   const wantDC = Math.floor(dem.dcs) - c.dc_start;
   while(S.dcSprites < wantDC){
-    const spot = findZonedSpot(S, {size:3, tiles:['industrial','grass','suburban']}, 'dc');
+    const spot = findZonedSpot(S, {size:3, tiles:['industrial','grass','suburban']}, 'dc', 'datacenter');
     if(!spot) break;
     placeBuildingObj(S, spot.col, spot.row, 'datacenter', null);
     S.dcSprites++;
     // logistics follows the industry
-    const ws = findZonedSpot(S, {size:2}, 'dc');
+    const ws = findZonedSpot(S, {size:2}, 'dc', 'warehouse');
     if(ws) placeBuildingObj(S, ws.col, ws.row, 'warehouse', null);
     log(`A data center opened. Demand jumps by ${fmtMWh(c.mwh_dc*S.demandScale)}.`, 'warn');
   }
@@ -1732,14 +1811,7 @@ function render(dt){
 // tiles record their building only at the footprint origin, so walk back up to
 // the largest footprint in the game to find the one covering this tile
 function buildingAt(tile){
-  if(!tile || !S) return null;
-  for(let dr=0; dr<3; dr++) for(let dc=0; dc<3; dc++){
-    const row=tile.row-dr, col=tile.col-dc;
-    const t = S.tiles[row] && S.tiles[row][col];
-    const b = t && t.building;
-    if(b && tile.col < b.col+b.size && tile.row < b.row+b.size) return b;
-  }
-  return null;
+  return (tile && S) ? buildingCovering(S, tile.col, tile.row) : null;
 }
 
 // what this one plant is generating at this instant — the same derating
