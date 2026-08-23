@@ -8,7 +8,7 @@
 .frame-panel{
   border-style:solid;
   border-width:calc(var(--px) * 4);
-  border-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAYAAABWdVznAAAAb0lEQVR42mNkgAIdCY7/DHjAlRc/GBkYGBgYYYrnVrnjU8+Q3LaT4cqLH4yMMMUHj9/Eq8HeUp0huW0nAwuy4KL9D7AqjnNUgLNZ0CWPH1mGwre0iULhMzGQCGivAcMP6G7GqwE5NHAB0iOO1KQBAHVQJPWf9mplAAAAAElFTkSuQmCC) 4 fill repeat;
+  border-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAYAAABWdVznAAAAd0lEQVR42mNkgAJZY5X/DHjA47N3GBkYGBhYYIoDMu3wqWfYMJ3h/+OzdxgZYYovnX+CV4OeoQzDhumHIDbAwL0T97AqVrJQgrNZ0CVPb16Jwjf1DUfhMzGQCGivAcMP6G7GqwE5NHABRuIj7hDD47N3GBlJTRoAF6wlJCtTxT8AAAAASUVORK5CYII=) 4 fill repeat;
   image-rendering:pixelated;
 }
 
@@ -16,7 +16,7 @@
 .frame-btn{
   border-style:solid;
   border-width:calc(var(--px) * 3);
-  border-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAJCAYAAAALpr0TAAAAS0lEQVR42mNkYGBg0JHg+M+AB1x58YORUUeC4/+epWU4FS2as4ph0f4HDCwwAW55AxxKVzEwMDAwMDEQCQZQIQvMZzBH4wKMxIYjABJGEvV7gb6CAAAAAElFTkSuQmCC) 3 fill repeat;
+  border-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAJCAYAAAALpr0TAAAAU0lEQVR42mNkYGBgkDVW+c+ABzw+e4eRRdZY5X/DxGScihYt38/AwMDwnwUm4K3khl0hw34GBgYGBiYGIsEAKmSUNVb5r2ShhFfRvRP3GBiJDUcA5qIUiVqjP40AAAAASUVORK5CYII=) 3 fill repeat;
   image-rendering:pixelated;
 }
 
@@ -24,7 +24,7 @@
 .frame-btn-in{
   border-style:solid;
   border-width:calc(var(--px) * 3);
-  border-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAJCAYAAAALpr0TAAAAVklEQVR42mNkYGBg0JHg+M+AB1x58YORUUeC43+cowJORXEpYQwu0V0MLDCBsPQ4rAq5ZTQYGBgYGJgYiAQDqJAF5jOGvz+wKvj68AIDAwMDAyOx4QgAm8gTfGCbKoAAAAAASUVORK5CYII=) 3 fill repeat;
+  border-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAJCAYAAAALpr0TAAAAUUlEQVR42mNkYGBgkDVW+c+ABzw+e4eRUdZY5b+ShRJORXGRjgwN+XMZWGACE1IysCqUFJdnaGCYy8DEQCQYQIUsMJ+d+3oTu4p7EHFGYsMRACQrFJqBYCdyAAAAAElFTkSuQmCC) 3 fill repeat;
   image-rendering:pixelated;
 }
 
@@ -32,6 +32,6 @@
 .frame-well{
   border-style:solid;
   border-width:calc(var(--px) * 2);
-  border-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAYAAAAGCAYAAADgzO9IAAAAOUlEQVR42mPUkeD4z4AFsDAwMDDEOSqgCC7a/4CBCcaR09RgkNPUgEsyoRthb6mOMArCQbWKEZflANHSCMACiROYAAAAAElFTkSuQmCC) 2 repeat;
+  border-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAYAAAAGCAYAAADgzO9IAAAAP0lEQVR42mOUNVb5z4AFsDAwMDAoWSihCN47cY+BCcap8PBjqPDwg0syoRuhZyiDMErPUIZh28tzKAoYcVkOAIGiC3Tkw1XzAAAAAElFTkSuQmCC) 2 repeat;
   image-rendering:pixelated;
 }

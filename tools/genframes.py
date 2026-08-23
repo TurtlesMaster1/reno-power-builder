@@ -32,13 +32,13 @@ OUT = os.path.join(HERE, os.pardir, "frames.css")
 # The palette, shared with style.css. Kept here as literals rather than parsed
 # out of the stylesheet: this script is run by hand when the frames change, and
 # a silent colour drift is easier to spot in a diff than in a parser.
-D  = (0x2c, 0x18, 0x08)   # keyline, near-black brown
-W  = (0x8a, 0x59, 0x28)   # wood
-L  = (0xc9, 0x92, 0x4f)   # lit wood, the top-left bevel
-LL = (0xe8, 0xbd, 0x7e)   # brightest highlight
-F  = (0xf3, 0xdc, 0xae)   # parchment face
-F2 = (0xe0, 0xc0, 0x86)   # shaded parchment
-WELL = (0xa8, 0x82, 0x50)  # sunken interior
+D  = (0x1d, 0x33, 0x24)   # keyline, near-black green
+W  = (0x3f, 0x6b, 0x46)   # painted timber
+L  = (0x6d, 0x9c, 0x62)   # lit timber, the top-left bevel
+LL = (0x9d, 0xc4, 0x87)   # brightest highlight
+F  = (0xe8, 0xe6, 0xcd)   # bone parchment face
+F2 = (0xcf, 0xcf, 0xae)   # shaded parchment
+WELL = (0xb7, 0xb3, 0x94)  # sunken interior
 T  = None                 # transparent
 
 

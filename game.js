@@ -1756,7 +1756,7 @@ function updateInspect(){
 /* ----------------------------- MINIMAP --------------------------------- */
 function renderMini(){
   const w=mini.width,h=mini.height;
-  mctx.fillStyle='#2a1c10'; mctx.fillRect(0,0,w,h);
+  mctx.fillStyle='#1a2a1e'; mctx.fillRect(0,0,w,h);
   const cell=Math.min(w/GRID,h/GRID);
   for(let r=0;r<GRID;r++)for(let c=0;c<GRID;c++){
     const t=S.tiles[r][c];
@@ -1775,7 +1775,7 @@ function renderMini(){
     for(let i=1;i<4;i++) mctx.lineTo(q[i].col*cell, q[i].row*cell);
     mctx.closePath();
     mctx.strokeStyle='rgba(0,0,0,.65)'; mctx.lineWidth=3; mctx.stroke();
-    mctx.strokeStyle='#fff3da';         mctx.lineWidth=1; mctx.stroke();
+    mctx.strokeStyle='#f2f7e8';         mctx.lineWidth=1; mctx.stroke();
   }
 }
 function shadeMini(type){ return TILE_COLORS[type]||'#555'; }
@@ -1976,6 +1976,14 @@ function log(msg, cls){
 function refreshBuildMenu(){
   const wrap=document.getElementById('build-items');
   wrap.innerHTML='';
+  /* The policy list wraps into rows and scrolls vertically, and the bar grows
+     to hold two of those rows -- see style.css. The map has to be told, because
+     nothing fires a window resize when a CSS grid row changes size. */
+  wrap.classList.toggle('policies', S.tab==='policies');
+  const wasOpen = document.body.classList.contains('policies-open');
+  const isOpen = S.tab==='policies';
+  document.body.classList.toggle('policies-open', isOpen);
+  if(wasOpen !== isOpen && S && !S.over) resize();
   if(S.tab==='policies'){ renderPolicies(wrap); return; }
   if(S.tab==='demolish'){
     wrap.innerHTML=`<div class="build-card frame-panel" style="cursor:default"><div class="bc-name">Demolish mode</div>

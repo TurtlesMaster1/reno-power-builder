@@ -14,15 +14,15 @@
    generated face puts its em box on exactly ten design pixels — so glyph
    edges land on whole screen pixels instead of being resampled into grey.
 
-   THE TYPE SCALE has exactly two steps, 10px and 20px, because those are the
-   only two sizes the face is crisp at. 20px is roughly twice as wide per
-   character as the anti-aliased system font this replaced, so it is spent
-   where it buys something — headings, plant names, the numbers a player
-   glances at — and the dense readouts run at 10px, which is very slightly
-   NARROWER than the old text and therefore fits the panels it always fit.
-   Hierarchy comes from that jump and from ink colour, never from a half-step
-   in between: 12px or 14px would land the glyph grid between screen pixels
-   and undo the whole point.
+   THE TYPE SCALE has exactly two steps, 12px and 24px, because those are the
+   only two sizes the face is crisp at — the em box is twelve design pixels, so
+   anything else lands the glyph grid between screen pixels and undoes the
+   point. It was 10px and 20px, off a nine-pixel cell, and it was simply too
+   small to read: at nine pixels the counters in a, e and s close up and rn
+   runs together into m, so every label had to be decoded rather than read.
+   24px is spent where it buys something — headings, plant names, the numbers a
+   player glances at — and the dense readouts run at 12px. Hierarchy comes from
+   that jump and from ink colour, never from a half-step in between.
 
    Panels are not styled with borders at all. tools/genframes.py draws four
    9-slice bitmaps — carved panel, raised button, pressed button, sunken well —
@@ -40,33 +40,44 @@
   /* ONE design pixel. Matches renderer3d.js PIXEL_SCALE. */
   --px:2px;
 
-  /* stained wood behind, parchment in front */
-  --bg:#241710;
-  --panel:#f3dcae;
-  --panel-2:#e0c086;
-  --raised:#fbeecb;
+/* THE PALETTE is keyed to the world, not to a woodgrain UI kit. It used to be
+   orange-brown stained timber over a green-and-desert board, which made the
+   chrome read as a separate object laid on top of the game. The frames are
+   painted, weathered fence timber now, and the face is a bone-green parchment
+   -- both taken from colours already on the map -- so the interface looks like
+   part of the same place. Gold is untouched: it is the one accent that carries
+   meaning (money, power) and it reads better against green than it did against
+   brown. Changing anything here means re-running tools/genframes.py, which
+   keeps its own copy of the same six values. */
 
-  --wood-dark:#2c1808;
-  --wood:#8a5928;
-  --wood-lit:#c9924f;
-  --wood-hi:#e8bd7e;
+  /* painted timber behind, bone parchment in front */
+  --bg:#16231a;
+  --panel:#e8e6cd;
+  --panel-2:#cfcfae;
+  --raised:#f7f6e4;
+
+  --wood-dark:#1d3324;
+  --wood:#3f6b46;
+  --wood-lit:#6d9c62;
+  --wood-hi:#9dc487;
 
   /* rules INSIDE a parchment face are warm and dark, never light-on-dark */
-  --line:#d3b483;
-  --line-strong:#a98a5c;
+  --line:#c3c2a2;
+  --line-strong:#8f9070;
 
   /* ink */
-  --text:#3b2412;
-  --text-2:#6d4a26;
-  --text-3:#8f6b40;
+  --text:#22301f;
+  --text-2:#46543d;
+  --text-3:#66755a;
 
   /* one accent: electricity */
   --amber:#d8880f;
   --amber-deep:#a45f06;
 
   /* signal colours. Darker than a dark theme would use: a mint green that
-     reads clearly on charcoal is illegible on parchment. */
-  --green:#3f7d2b;
+     reads clearly on charcoal is illegible on parchment. The signal green has
+     to stay distinct from the TIMBER green, so it runs warmer and brighter. */
+  --green:#4a8a1e;
   --green-lit:#a8ce7d;
   --red:#b8341f;
   --red-lit:#f0bfb2;
@@ -74,9 +85,9 @@
 
   --font:'RPB Pixel', ui-monospace, "Cascadia Mono", Consolas, monospace;
 
-  --buildbar-h:296px;
-  --sidebar-w:276px;
-  --topbar-h:72px;
+  --buildbar-h:330px;
+  --sidebar-w:300px;
+  --topbar-h:78px;
 }
 
 html,body{ height:100%; }
@@ -88,7 +99,7 @@ body{
   -webkit-font-smoothing:none;
   -moz-osx-font-smoothing:grayscale;
   font-smooth:never;
-  font-size:10px; line-height:1.5;
+  font-size:12px; line-height:1.5;
   image-rendering:pixelated;
 }
 .screen{ position:fixed; inset:0; }
@@ -96,7 +107,7 @@ body{
 
 /* A stepped shadow: a hard offset block, the way a sprite would be shaded.
    Solid colour, never rgba — a soft edge is the tell. */
-.drop{ box-shadow:calc(var(--px)*2) calc(var(--px)*2) 0 #1a0e05; }
+.drop{ box-shadow:calc(var(--px)*2) calc(var(--px)*2) 0 #0f1a12; }
 
 /* Numerals are tabular so live readouts do not reflow as digits tick. The
    generated face is already monospaced, so this only has to say so. */
@@ -120,8 +131,8 @@ body{
   display:flex; justify-content:center;
   /* planks: hard-stop stripes, no gradient anywhere */
   background:
-    repeating-linear-gradient(0deg, #1c1109 0 2px, transparent 2px 48px),
-    repeating-linear-gradient(90deg, #2a1a11 0 4px, transparent 4px 12px),
+    repeating-linear-gradient(0deg, #122015 0 2px, transparent 2px 48px),
+    repeating-linear-gradient(90deg, #1b2b1f 0 4px, transparent 4px 12px),
     var(--bg);
   overflow:auto;
 }
@@ -132,18 +143,18 @@ body{
 
 .title{
   display:flex; align-items:center; justify-content:center; gap:.4em;
-  font-size:40px; margin-bottom:12px;
+  font-size:48px; margin-bottom:12px;
   color:var(--panel);
   /* a carved sign: hard offset, no blur */
   text-shadow:4px 4px 0 var(--wood-dark);
 }
 .title .bolt{ width:.82em; height:.82em; fill:var(--amber); }
 .tagline{
-  color:#d9bb8b; font-size:20px; margin-bottom:32px; text-align:center;
+  color:#c9d5b4; font-size:24px; margin-bottom:32px; text-align:center;
   max-width:52ch; margin-left:auto; margin-right:auto;
 }
 .credit{
-  color:#a3805a; margin-top:30px; font-size:10px; letter-spacing:.06em;
+  color:#8b9c78; margin-top:30px; font-size:12px; letter-spacing:.06em;
   text-transform:uppercase; text-align:center;
 }
 
@@ -152,22 +163,22 @@ body{
 .city-card{
   padding:16px; cursor:pointer; text-align:left; position:relative;
   background:transparent; color:inherit; font:inherit;
-  box-shadow:6px 6px 0 #1a0e05;
+  box-shadow:6px 6px 0 #0f1a12;
   /* stepped, not eased: motion in a pixel UI should snap */
   transition:transform .1s steps(1), box-shadow .1s steps(1);
 }
-.city-card:hover{ transform:translate(-2px,-2px); box-shadow:8px 8px 0 #1a0e05; }
-.city-card:active{ transform:translate(2px,2px); box-shadow:4px 4px 0 #1a0e05; }
-.city-card h3{ font-size:20px; margin-bottom:4px; color:var(--wood-dark); }
-.city-card .sub{ color:var(--text-3); font-size:10px; margin-bottom:12px; min-height:3em; }
+.city-card:hover{ transform:translate(-2px,-2px); box-shadow:8px 8px 0 #0f1a12; }
+.city-card:active{ transform:translate(2px,2px); box-shadow:4px 4px 0 #0f1a12; }
+.city-card h3{ font-size:24px; margin-bottom:4px; color:var(--wood-dark); }
+.city-card .sub{ color:var(--text-3); font-size:12px; margin-bottom:12px; min-height:3em; }
 .city-card .stat{
   display:flex; justify-content:space-between; align-items:baseline; gap:10px;
-  font-size:10px; padding:5px 0; color:var(--text-2);
+  font-size:12px; padding:5px 0; color:var(--text-2);
   border-top:var(--px) solid var(--line);
 }
 .city-card .stat:first-of-type{ border-top:0; }
 .city-card .stat b{ color:var(--text); }
-.city-card .difficulty{ margin-top:12px; font-size:10px; color:var(--text-2); }
+.city-card .difficulty{ margin-top:12px; font-size:12px; color:var(--text-2); }
 /* difficulty pips: filled blocks, not a star glyph (see stars() in game.js) */
 .pip{ display:inline-block; width:10px; height:10px; margin-right:3px;
   vertical-align:-1px; background:transparent;
@@ -176,7 +187,7 @@ body{
 
 .resume-card .difficulty{ color:var(--green); }
 .resume-tag{
-  position:absolute; top:14px; right:16px; color:#22450f; font-size:10px;
+  position:absolute; top:14px; right:16px; color:#22450f; font-size:12px;
   background:var(--green-lit); padding:3px 8px;
   box-shadow:0 0 0 var(--px) #4e7a2c;
 }
@@ -210,16 +221,16 @@ body{
   border-bottom:calc(var(--px)*2) solid var(--wood-dark);
   box-shadow:inset 0 var(--px) 0 var(--wood-lit);
   padding:0 16px; min-width:0; gap:16px;
-  color:#fbeaca;
+  color:#f7f5e2;
 }
 .tb-left{ display:flex; align-items:center; gap:14px; min-width:0; }
 .tb-logo{
   display:flex; align-items:center; gap:8px;
-  font-size:20px; white-space:nowrap;
-  color:#fff3da; text-shadow:2px 2px 0 var(--wood-dark);
+  font-size:24px; white-space:nowrap;
+  color:#f2f7e8; text-shadow:2px 2px 0 var(--wood-dark);
 }
 .tb-city{
-  color:#e2c396; font-size:20px; white-space:nowrap;
+  color:#d5e0bd; font-size:24px; white-space:nowrap;
   overflow:hidden; text-overflow:ellipsis;
   padding-left:14px; border-left:var(--px) solid var(--wood-dark);
 }
@@ -230,8 +241,8 @@ body{
   line-height:1.2; padding:0 10px; border-left:var(--px) solid var(--wood-dark);
 }
 .tb-stat:first-child{ border-left:0; }
-.tb-stat label{ color:#dcbb8d; font-size:10px; }
-.tb-stat span{ font-size:20px; color:#fff3da; text-shadow:2px 2px 0 var(--wood-dark); }
+.tb-stat label{ color:#cfdcb6; font-size:12px; }
+.tb-stat span{ font-size:24px; color:#f2f7e8; text-shadow:2px 2px 0 var(--wood-dark); }
 .tb-stat.morale{ flex-direction:row; align-items:center; gap:8px; }
 .tb-stat.morale span{ min-width:3.4em; }
 
@@ -242,7 +253,7 @@ body{
 .spd{
   background:transparent; color:var(--text-2);
   width:44px; height:40px; cursor:pointer; padding:0;
-  font-family:inherit; font-size:20px;
+  font-family:inherit; font-size:24px;
   display:grid; place-items:center;
 }
 .spd:hover{ color:var(--text); }
@@ -254,19 +265,19 @@ body{
   grid-area:side; background:var(--wood);
   border-right:calc(var(--px)*2) solid var(--wood-dark);
   box-shadow:inset var(--px) 0 0 var(--wood-lit);
-  padding:10px; display:flex; flex-direction:column; gap:10px; overflow:auto;
+  padding:10px; display:flex; flex-direction:column; gap:9px; overflow:auto;
 }
 .side-block{ background:transparent; padding:8px 9px; }
-.side-label{ margin-bottom:6px; font-size:20px; }
+.side-label{ margin-bottom:6px; font-size:24px; }
 #minimap{
   width:100%; max-width:156px; height:auto; display:block; margin:0 auto;
-  background:#2a1c10;
+  background:#1a2a1e;
   image-rendering:pixelated;
   /* it steers the camera, so it has to advertise that it is clickable */
   cursor:crosshair; touch-action:none;
 }
 
-.metric{ display:flex; align-items:center; gap:7px; margin-bottom:7px; font-size:10px; }
+.metric{ display:flex; align-items:center; gap:7px; margin-bottom:7px; font-size:12px; }
 .metric:last-child{ margin-bottom:0; }
 .m-label{ width:8.4em; flex:none; }
 /* the target reads as one full-width line — as a label+value pair the value
@@ -285,24 +296,24 @@ body{
    fill means a nearly-empty bar still ends in green and looks healthy, which
    is the opposite of what it is reporting. */
 .bar{ flex:1; height:16px; min-width:40px; padding:0; overflow:hidden;
-  background:#a88250; }
+  background:#b7b394; }
 .bar-fill{ height:100%; width:0%; transition:width .25s steps(4); position:relative; }
 .bar-fill::after{
   content:""; position:absolute; inset:0;
-  background:repeating-linear-gradient(90deg, transparent 0 4px, #2c1808 4px 6px);
+  background:repeating-linear-gradient(90deg, transparent 0 4px, #1d3324 4px 6px);
   opacity:.35;
 }
 .renew-fill{ background:var(--green); }
 /* the live share is the secondary readout: same meter, quieter ink, and no
    step transition because it genuinely moves every frame as the sun tracks */
-.renew-live-fill{ background:#9a7c4c; transition:width .1s linear; }
+.renew-live-fill{ background:#8a9a6a; transition:width .1s linear; }
 .metric.live .m-label, .metric.live .m-val{ color:var(--text-3); }
 .morale-fill{ background:var(--green); }
 .battery-fill{ background:var(--blue); }
 
 .kv{
   display:flex; justify-content:space-between; align-items:baseline; gap:8px;
-  font-size:10px; padding:4px 0; color:var(--text-2);
+  font-size:12px; padding:4px 0; color:var(--text-2);
   border-top:var(--px) solid var(--line);
 }
 .kv:first-of-type{ border-top:0; padding-top:0; }
@@ -310,8 +321,8 @@ body{
 
 .blackout-warn{
   background:var(--red-lit); color:#7d1b0a;
-  box-shadow:0 0 0 calc(var(--px)*2) var(--red), 4px 4px 0 #1a0e05;
-  text-align:center; padding:8px; font-size:10px;
+  box-shadow:0 0 0 calc(var(--px)*2) var(--red), 4px 4px 0 #0f1a12;
+  text-align:center; padding:8px; font-size:12px;
   letter-spacing:.08em; text-transform:uppercase;
   animation:pulse 1.6s steps(2) infinite;
 }
@@ -323,11 +334,11 @@ body{
    anyone reading rather than glancing. Sources are ordered by output, so the
    thing keeping the lights on is always the leftmost band. */
 .mix-bar{ display:flex; height:20px; width:100%; overflow:hidden; padding:0;
-  background:#a88250; }
+  background:#b7b394; }
 .mix-seg{ height:100%; position:relative; }
 .mix-seg::after{
   content:""; position:absolute; inset:0;
-  background:repeating-linear-gradient(90deg, transparent 0 4px, #2c1808 4px 6px);
+  background:repeating-linear-gradient(90deg, transparent 0 4px, #1d3324 4px 6px);
   opacity:.25;
 }
 .mix-seg + .mix-seg{ border-left:var(--px) solid var(--wood-dark); }
@@ -336,7 +347,7 @@ body{
    fits the same information in four rows. */
 .mix-legend{ margin-top:7px; display:grid; grid-template-columns:1fr 1fr;
   gap:3px 10px; }
-.mix-row{ display:flex; align-items:center; gap:6px; font-size:10px;
+.mix-row{ display:flex; align-items:center; gap:6px; font-size:12px;
   color:var(--text-2); min-width:0; }
 .mix-row>span:nth-child(2){ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .mix-dot{ width:10px; height:10px; flex:none; box-shadow:0 0 0 var(--px) var(--wood-dark); }
@@ -361,9 +372,9 @@ body{
 .place-hint{
   position:absolute; top:12px; left:50%; transform:translateX(-50%);
   color:var(--text); background:transparent;
-  padding:8px 14px; font-size:20px;
+  padding:8px 14px; font-size:24px;
   pointer-events:none; z-index:5; white-space:nowrap;
-  box-shadow:4px 4px 0 #1a0e05;
+  box-shadow:4px 4px 0 #0f1a12;
 }
 
 /* ---------- Inspect tooltip ----------
@@ -373,10 +384,10 @@ body{
 .inspect{
   position:absolute; z-index:6; pointer-events:none;
   min-width:190px; max-width:260px; background:transparent;
-  color:var(--text-2); padding:8px 10px; font-size:10px; line-height:1.5;
-  box-shadow:4px 4px 0 #1a0e05;
+  color:var(--text-2); padding:8px 10px; font-size:12px; line-height:1.5;
+  box-shadow:4px 4px 0 #0f1a12;
 }
-.insp-title{ color:var(--wood-dark); margin-bottom:5px; font-size:20px; }
+.insp-title{ color:var(--wood-dark); margin-bottom:5px; font-size:24px; }
 .insp-row{ display:flex; justify-content:space-between; gap:12px; }
 .insp-row b{ color:var(--text); }
 .insp-note{ margin-top:5px; padding-top:5px; border-top:var(--px) solid var(--line);
@@ -390,8 +401,8 @@ body{
 }
 .log-item{
   background:transparent; color:var(--text-2);
-  padding:8px 10px; font-size:10px; line-height:1.5;
-  box-shadow:4px 4px 0 #1a0e05;
+  padding:8px 10px; font-size:12px; line-height:1.5;
+  box-shadow:4px 4px 0 #0f1a12;
   animation:slideIn .28s steps(4);
 }
 /* the status stripe sits INSIDE the carved frame — an extra border outside it
@@ -420,7 +431,7 @@ body{
 }
 .dn-mark{
   position:absolute; top:-2px; width:4px; height:20px; left:0;
-  background:#fff3da; box-shadow:0 0 0 var(--px) var(--wood-dark);
+  background:#f2f7e8; box-shadow:0 0 0 var(--px) var(--wood-dark);
 }
 
 /* ---------- Build bar ---------- */
@@ -434,10 +445,10 @@ body{
    the rest sit back in the wood. Flat fills, hard keylines. */
 .tabs{ display:flex; gap:4px; padding:6px 14px 0; flex:none; }
 .tab{
-  background:var(--wood-lit); color:#3b2412;
+  background:var(--wood-lit); color:#22301f;
   box-shadow:inset 0 0 0 var(--px) var(--wood-dark), inset 0 var(--px) 0 var(--wood-hi);
   border:0; padding:8px 16px 7px; cursor:pointer;
-  font-family:inherit; font-size:20px; white-space:nowrap;
+  font-family:inherit; font-size:24px; white-space:nowrap;
   transition:background .08s steps(1);
 }
 .tab:hover{ background:var(--wood-hi); }
@@ -445,26 +456,51 @@ body{
 .tab:focus-visible{ outline:calc(var(--px)*2) solid var(--amber); outline-offset:-4px; }
 
 .build-content{
-  flex:1; display:flex; padding:12px 14px; gap:12px; min-width:0; align-items:stretch;
-  background:#6b4622; border-top:calc(var(--px)*2) solid var(--wood-dark);
+  flex:1; display:flex; padding:12px 14px; gap:12px; min-width:0; min-height:0;
+  align-items:stretch;
+  background:#3a5540; border-top:calc(var(--px)*2) solid var(--wood-dark);
 }
 /* only the card strip scrolls sideways; it must be allowed to shrink below its
    content width or it pushes the whole grid out again */
 .build-items{
-  flex:1 1 0; min-width:0; display:flex; gap:10px; overflow-x:auto; overflow-y:auto;
+  /* min-height:0 as well as min-width:0 -- without it a flex child refuses to
+     shrink below its content and the wrapped policy grid simply grew the bar
+     instead of scrolling inside it */
+  flex:1 1 0; min-width:0; min-height:0; display:flex; gap:10px;
+  overflow-x:auto; overflow-y:auto;
   align-items:stretch; padding-bottom:2px; scrollbar-width:thin;
-  scrollbar-color:var(--wood-lit) #3a2412;
+  scrollbar-color:var(--wood-lit) #22331f;
 }
-.build-items::-webkit-scrollbar{ height:12px; }
+/* POLICIES WRAP AND SCROLL DOWN. The build tabs hold four or five plant cards
+   and reading those sideways is fine. Ten policy cards, each carrying a
+   sentence of explanation, is a list -- and a list behind a horizontal
+   scrollbar has to be dragged through before you know what is in it, with the
+   mouse wheel doing nothing at all. Wrapping the same cards into rows turns it
+   back into a page you can scan, and the wheel works because the overflow is
+   now on the axis the wheel drives. */
+.build-items.policies{
+  flex-wrap:wrap; align-content:flex-start; align-items:flex-start;
+  overflow-x:hidden; overflow-y:auto; row-gap:10px; column-gap:8px;
+}
+/* ...and the bar grows while that tab is open, so two full rows are on screen
+   at once. Reading the policy list is a different activity from placing a
+   plant, so borrowing the map for it is the right trade; game.js calls resize()
+   on the switch, because changing a grid row fires no resize event. */
+body.policies-open{ --buildbar-h:470px; }
+.build-items::-webkit-scrollbar{ height:12px; width:12px; }
 .build-items::-webkit-scrollbar-thumb{ background:var(--wood-lit);
   box-shadow:inset 0 0 0 var(--px) var(--wood-dark); }
-.build-items::-webkit-scrollbar-track{ background:#3a2412; }
+.build-items::-webkit-scrollbar-track{ background:#22331f; }
 
 .build-card{
   width:186px; flex:none; background:transparent;
   padding:10px; cursor:pointer; display:flex; flex-direction:column; gap:2px;
-  text-align:left; color:inherit; font:inherit; font-size:10px;
-  box-shadow:4px 4px 0 #1a0e05;
+  text-align:left; color:inherit; font:inherit; font-size:12px;
+  /* the card carries six lines now (price and rate, output and footprint,
+     output shape, running cost, and a sentence saying what it is for), so it
+     runs tighter than body copy or the bar has to eat the map to fit it */
+  line-height:1.35;
+  box-shadow:4px 4px 0 #0f1a12;
   transition:transform .1s steps(1);
   position:relative;
 }
@@ -481,10 +517,10 @@ body{
 
 .bc-top{ display:flex; align-items:center; gap:8px; margin-bottom:4px; }
 .bc-swatch{ width:6px; height:18px; flex:none; box-shadow:0 0 0 var(--px) var(--wood-dark); }
-.bc-name{ color:var(--wood-dark); font-size:20px; }
+.bc-name{ color:var(--wood-dark); font-size:24px; }
 .bc-lock{ margin-left:auto; text-transform:uppercase; color:var(--text-3);
-  box-shadow:0 0 0 var(--px) var(--line-strong); padding:1px 6px; font-size:10px; }
-.bc-cost{ color:var(--amber-deep); margin-bottom:4px; font-size:20px; }
+  box-shadow:0 0 0 var(--px) var(--line-strong); padding:1px 6px; font-size:12px; }
+.bc-cost{ color:var(--amber-deep); margin-bottom:4px; font-size:24px; }
 .bc-line{ color:var(--text-3); line-height:1.4; }
 .bc-eff{ color:var(--text-2); }
 
@@ -497,30 +533,36 @@ body{
    that they are read together. */
 /* Why morale is moving, next to the bar. Tiny, and only present when there is
    something to say, so the top bar does not grow a permanent extra column. */
-#hud-morale-why{ font-size:10px; font-style:normal; margin-left:6px; }
+#hud-morale-why{ font-size:12px; font-style:normal; margin-left:6px; }
 #hud-morale-why.bad{ color:var(--red); }
 #hud-morale-why.good{ color:var(--green); }
 #hud-morale-num.bad{ color:var(--red); }
 
-.bc-rate{ font-size:10px; color:var(--text-2); }
+.bc-rate{ font-size:12px; color:var(--text-2); }
 /* Output shape is the deciding fact about a plant, so it gets a colour of its
    own rather than being a fourth grey line: warm for sun-bound, cool for
    night-weighted, green for firm. */
-.bc-shape{ font-size:10px; margin-top:2px; }
+.bc-shape{ font-size:12px; margin-top:2px; }
 .bc-shape.sh-sun{ color:#8a5a12; }
 .bc-shape.sh-night{ color:#2c5a86; }
 .bc-shape.sh-firm{ color:#2f6b35; }
-.bc-shape.sh-store{ color:#6d4a26; }
+.bc-shape.sh-store{ color:#46543d; }
 .build-card .bc-desc{ margin-top:3px; }
 
-.policy-card{ width:250px; flex:none; }
+/* Narrow enough for four columns at 1440 and three at 1240, so the wrapped
+   list shows most of itself without scrolling rather than two cards at a time.
+   The name is clamped to two lines, which makes every card the same height and
+   the rows line up. */
+/* Compound selector on purpose: the responsive .build-card widths further
+   down would otherwise win on source order and undo this. */
+.build-card.policy-card{ width:202px; flex:none; }
 .policy-card .bc-name{
   line-height:1.2; margin-bottom:5px;
   display:-webkit-box; -webkit-line-clamp:2; line-clamp:2;
   -webkit-box-orient:vertical; overflow:hidden;
 }
 .pc-meta{ display:flex; align-items:center; gap:7px; margin-bottom:4px;
-  font-size:10px; color:var(--amber-deep); }
+  font-size:12px; color:var(--amber-deep); }
 .pc-meta .policy-tag{ margin-left:0; }
 /* clamp to two lines so every policy card is the same height and the
    fixed-height bar never clips one; full text stays on the title attribute */
@@ -529,7 +571,7 @@ body{
   display:-webkit-box; -webkit-line-clamp:2; line-clamp:2;
   -webkit-box-orient:vertical; overflow:hidden;
 }
-.policy-tag{ margin-left:auto; padding:1px 6px; font-size:10px;
+.policy-tag{ margin-left:auto; padding:1px 6px; font-size:12px;
   box-shadow:0 0 0 var(--px) var(--wood-dark); }
 .tag-green{ background:var(--green-lit); color:#23470f; }
 .tag-red{ background:var(--red-lit); color:#7d1b0a; }
@@ -537,7 +579,7 @@ body{
 
 .pass-btn{
   margin-top:auto; background:transparent; color:var(--wood-dark);
-  padding:7px; font-family:inherit; font-size:20px; cursor:pointer;
+  padding:4px; font-family:inherit; font-size:24px; cursor:pointer;
 }
 .pass-btn:hover:not(:disabled){ color:var(--amber-deep); }
 .pass-btn:disabled{ color:var(--text-3); cursor:default; }
@@ -547,18 +589,18 @@ body{
 .price-control{
   width:206px; flex:none; background:transparent; padding:12px;
   display:flex; flex-direction:column; gap:8px; justify-content:center;
-  box-shadow:4px 4px 0 #1a0e05;
+  box-shadow:4px 4px 0 #0f1a12;
 }
-.price-control label{ font-size:10px; display:flex; justify-content:space-between;
+.price-control label{ font-size:12px; display:flex; justify-content:space-between;
   align-items:baseline; gap:8px; }
 .price-control label span{ white-space:nowrap; }
-.price-control b{ color:var(--amber-deep); font-size:20px; }
-.price-base{ font-size:10px; color:var(--text-3); }
+.price-control b{ color:var(--amber-deep); font-size:24px; }
+.price-base{ font-size:12px; color:var(--text-3); }
 
 /* a slider built out of the same blocks as everything else */
 #price-slider{ -webkit-appearance:none; appearance:none; width:100%; height:16px;
-  background:#a88250; box-shadow:inset 0 0 0 var(--px) var(--wood-dark),
-  inset 0 var(--px) 0 #7a5a30;
+  background:#b7b394; box-shadow:inset 0 0 0 var(--px) var(--wood-dark),
+  inset 0 var(--px) 0 #55684a;
   outline:none; cursor:pointer; }
 #price-slider::-webkit-slider-thumb{
   -webkit-appearance:none; appearance:none; width:16px; height:24px;
@@ -578,12 +620,12 @@ body{
 }
 .end-box{
   background:transparent; padding:32px 36px; text-align:center; max-width:640px;
-  box-shadow:8px 8px 0 #140a03;
+  box-shadow:8px 8px 0 #0b140d;
 }
-.end-box h2{ font-size:30px; margin-bottom:14px; color:var(--wood-dark); }
+.end-box h2{ font-size:36px; margin-bottom:14px; color:var(--wood-dark); }
 .end-box h2.win{ color:var(--green); }
 .end-box h2.lose{ color:var(--red); }
-.end-box p{ color:var(--text-2); line-height:1.6; margin-bottom:20px; font-size:10px; }
+.end-box p{ color:var(--text-2); line-height:1.6; margin-bottom:20px; font-size:12px; }
 
 /* The scorecard. Fifteen years of decisions deserve more than one sentence and
    a button, and every line is something the player spent the run pushing on,
@@ -591,7 +633,7 @@ body{
 .end-stats{
   display:grid; grid-template-columns:1fr auto; gap:6px 20px;
   text-align:left; margin-bottom:24px; padding:14px 16px;
-  background:transparent; font-size:10px; color:var(--text-2);
+  background:transparent; font-size:12px; color:var(--text-2);
 }
 .end-stats b{ color:var(--text); text-align:right; }
 .end-stats b.good{ color:var(--green); }
@@ -599,7 +641,7 @@ body{
 
 .big-btn{
   background:transparent; color:#3b2100;
-  padding:12px 28px; font-family:inherit; font-size:20px; cursor:pointer;
+  padding:12px 28px; font-family:inherit; font-size:24px; cursor:pointer;
 }
 .big-btn:hover{ color:var(--amber-deep); }
 
@@ -615,26 +657,28 @@ body{
    than reflowing. The pixel face has one crisp size, so nothing here changes
    font-size: it drops elements instead. */
 @media (max-width:1500px){
-  :root{ --sidebar-w:256px; }
+  :root{ --sidebar-w:280px; }
   .tb-stat{ padding:0 9px; }
-  .price-control{ width:250px; }
-  .event-log{ width:320px; }
-  .build-card{ width:224px; }
+  .price-control{ width:268px; }
+  .event-log{ width:342px; }
+  .build-card{ width:242px; }
 }
 @media (max-width:1240px){
-  :root{ --sidebar-w:244px; --buildbar-h:288px; }
+  :root{ --sidebar-w:266px; --buildbar-h:322px; }
+  body.policies-open{ --buildbar-h:456px; }
   .tb-logo span{ display:none; }          /* keep the bolt, drop the wordmark */
   .tb-city{ display:none; }
   .tb-stat.clock{ display:none; }         /* the dial is the first thing to go */
   .tb-stat{ padding:0 7px; }
   .tab{ padding:8px 11px 7px; }
-  .build-card{ width:214px; }
-  .policy-card{ width:290px; }
-  .price-control{ width:224px; }
-  .event-log{ width:290px; }
+  .build-card{ width:230px; }
+  .build-card.policy-card{ width:214px; }
+  .price-control{ width:240px; }
+  .event-log{ width:310px; }
 }
 @media (max-height:800px){
-  :root{ --buildbar-h:268px; --topbar-h:66px; }
+  :root{ --buildbar-h:314px; --topbar-h:72px; }
+  body.policies-open{ --buildbar-h:420px; }
   .side-block{ padding:7px 8px; }
   .metric{ margin-bottom:6px; }
   #minimap{ max-width:132px; }
@@ -642,7 +686,8 @@ body{
 }
 /* A 720p projector is the smallest thing this has to survive. */
 @media (max-height:730px){
-  :root{ --buildbar-h:246px; --topbar-h:62px; }
+  :root{ --buildbar-h:300px; --topbar-h:64px; }
+  body.policies-open{ --buildbar-h:392px; }
   #minimap{ max-width:112px; }
   .side-label{ margin-bottom:4px; }
   .kv{ padding:3px 0; }
