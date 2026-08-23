@@ -1455,11 +1455,20 @@ const R3D = (() => {
     else { m.color.set(0xffffff); m.opacity = 0.22; }
   }
 
-  /* --------------------------- day/night ------------------------------ */
+  /* --------------------------- day/night ------------------------------
+     The curve itself lives in game.js (see THE DAY CURVE there) and is read
+     off window.DAY, because the sky and the solar output have to be the same
+     function. They used to be two copies of it in two files, which is a bug
+     waiting for someone to tune one of them. Read lazily, so load order
+     between the two scripts does not matter. */
+  const DAY_FALLBACK = { start: 0.04, end: 0.72, dawn: 0.10, dusk: 0.10 };
+  function dayCurve() { return window.DAY || DAY_FALLBACK; }
   function dayAmount(t) {
-    if (t < 0.05 || t > 0.55) return 0;
-    if (t < 0.15) return (t - 0.05) / 0.10;
-    if (t > 0.45) return 1 - (t - 0.45) / 0.10;
+    const D = dayCurve();
+    if (D.amount) return D.amount(t);
+    if (t <= D.start || t >= D.end) return 0;
+    if (t < D.start + D.dawn) return (t - D.start) / D.dawn;
+    if (t > D.end - D.dusk) return (D.end - t) / D.dusk;
     return 1;
   }
   const SKY_NIGHT = new THREE.Color('#0b1026'), SKY_DAY = new THREE.Color('#a8cdef'),
@@ -1467,12 +1476,15 @@ const R3D = (() => {
   const SUN_WARM = new THREE.Color('#ffd9a0'), SUN_WHITE = new THREE.Color('#fff7e8');
   const _sky = new THREE.Color();
   function updateLights(t) {
-    const day = dayAmount(t);
-    const warm = Math.exp(-Math.pow((t - 0.10) / 0.045, 2)) + Math.exp(-Math.pow((t - 0.50) / 0.045, 2));
+    const D = dayCurve(), day = dayAmount(t);
+    // golden hour sits on each ramp, so it follows the curve rather than two
+    // hard-coded times that silently detach the moment the day gets longer
+    const warm = Math.exp(-Math.pow((t - (D.start + D.dawn * 0.6)) / 0.045, 2))
+               + Math.exp(-Math.pow((t - (D.end - D.dusk * 0.6)) / 0.045, 2));
     _sky.copy(SKY_NIGHT).lerp(SKY_DAY, day).lerp(SKY_WARM, Math.min(1, warm) * 0.45);
     scene.background.copy(_sky);
 
-    const p = Math.min(1, Math.max(0, (t - 0.05) / 0.5));
+    const p = Math.min(1, Math.max(0, (t - D.start) / (D.end - D.start)));
     const el = (16 + 48 * Math.sin(Math.PI * p)) * Math.PI / 180;
     const ang = (110 + 140 * p) * Math.PI / 180;        // east -> west sweep
     sun.position.set(80 * Math.cos(ang) * Math.cos(el), 80 * Math.sin(el), 80 * Math.sin(ang) * Math.cos(el));

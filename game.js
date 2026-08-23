@@ -665,10 +665,14 @@ function siteScore(s, col, row, size, group){
 
    Nothing is ever built on a street tile, so the gaps ARE the road network:
    no extra geometry, no pathfinding, just a rule about where building is
-   allowed. The period is 5x4, which leaves 4x3 blocks — the largest footprint
-   in the game is 3x3, so every building still fits inside a block. The offset
-   is derived from the city name so the grids do not line up across cities. */
-const BLOCK_W = 5, BLOCK_H = 4;
+   allowed. The period is 5x5, which leaves 4x4 blocks. It was 5x4 — blocks a
+   tile shallower than they were wide — and a 2x2 plant, which is most of them,
+   could never sit squarely in one: it always had to hug an edge, so plants read
+   as things wedged into a gap rather than as sites. Square blocks also stop the
+   grid reading as corduroy at a distance. The largest footprint in the game is
+   3x3, so everything still fits inside a block. The offset is derived from the
+   city name so the grids do not line up across cities. */
+const BLOCK_W = 5, BLOCK_H = 5;
 function isStreet(s, col, row){
   return ((col + s.streetOx) % BLOCK_W) === 0 || ((row + s.streetOy) % BLOCK_H) === 0;
 }
@@ -879,13 +883,39 @@ function screenToTile(mx, my){
 }
 
 /* ----------------------------- SIMULATION ------------------------------ */
-function getSolarMult(t){
-  // t: 0..1 within year. day roughly t in [0.0,0.5]
-  if(t<0.05||t>0.55) return 0;
-  if(t<0.15) return (t-0.05)/0.10;
-  if(t>0.45) return 1-(t-0.45)/0.10;
+/* THE DAY CURVE - one definition, shared with the renderer.
+
+   The sky in renderer3d.js and the solar output here have to be the same
+   function or the game contradicts itself: panels producing at full tilt under
+   a black sky is exactly the kind of thing that makes a simulation feel fake.
+   It used to be written out twice, in two files, with the constants inline in
+   both. It is written once here and published on `window` for the renderer,
+   which is the only cross-file coupling in the project and is worth it.
+
+   Day used to run t in [0.05, 0.55] - an even split, which meant half of every
+   playthrough was spent in the dark watching nothing happen. Daylight now runs
+   from 0.04 to 0.72, so roughly two thirds of the cycle is day. Dawn and dusk
+   still take a tenth of the cycle each to ramp, which is what gives the long
+   golden light at either end.
+
+   Anything reading the AVERAGE of this curve (SOLAR_DUTY, the city cards) has
+   to be recomputed when these numbers move - the mean is
+   (DAY_END - DAY_START) - (DAWN + DUSK)/2. */
+const DAY_START = 0.04, DAY_END = 0.72, DAWN = 0.10, DUSK = 0.10;
+function dayAmount(t){
+  if(t <= DAY_START || t >= DAY_END) return 0;
+  if(t < DAY_START + DAWN) return (t - DAY_START) / DAWN;
+  if(t > DAY_END - DUSK)   return (DAY_END - t) / DUSK;
   return 1;
 }
+/* Mean of dayAmount over a whole cycle: what a solar plant delivers against its
+   nameplate across a full year. Derived, never typed in by hand - it was a
+   hand-entered 0.40 sitting two hundred lines away from the curve it described,
+   and the city cards quietly lie about every plant the moment the two drift. */
+const SOLAR_DUTY = (DAY_END - DAY_START) - (DAWN + DUSK) / 2;
+window.DAY = { start:DAY_START, end:DAY_END, dawn:DAWN, dusk:DUSK, amount:dayAmount };
+
+function getSolarMult(t){ return dayAmount(t); }
 function recalcGeneration(s, tOverride){
   const t = tOverride!=null ? tOverride : (s.time/YEAR_SECONDS)%1;
   const solarMult = getSolarMult(t) * s.city.solarMult;
@@ -1671,14 +1701,15 @@ function renderMix(){
    the year has accumulated to mean anything. */
 /* Named to the same breakpoints getSolarMult() interpolates between, so the
    label never disagrees with what the sun is actually doing. */
+/* Named off the same constants as the curve, as fractions of daylight rather
+   than absolute times, so lengthening the day moves the labels with it instead
+   of leaving 'Dusk' announcing itself two hours before sunset. */
 function phaseOfDay(t){
-  if(t<0.05) return 'Night';
-  if(t<0.15) return 'Dawn';
-  if(t<0.28) return 'Morning';
-  if(t<0.38) return 'Midday';
-  if(t<0.45) return 'Afternoon';
-  if(t<0.55) return 'Dusk';
-  return 'Night';
+  if(t <= DAY_START || t >= DAY_END) return 'Night';
+  if(t < DAY_START + DAWN) return 'Dawn';
+  if(t > DAY_END - DUSK)   return 'Dusk';
+  const p = (t - DAY_START - DAWN) / ((DAY_END - DUSK) - (DAY_START + DAWN));
+  return p < 0.30 ? 'Morning' : p < 0.62 ? 'Midday' : 'Afternoon';
 }
 function ytdRenewShare(){
   if(S.yrHours > 0.04 && S.yrGen > 0) return S.yrRenew/S.yrGen;
@@ -2110,7 +2141,6 @@ function stars(n){
    0.05 + 0.30 + 0.05. Written as a constant rather than integrated at runtime
    because it is a property of that curve, and if the curve changes this has to
    be revisited deliberately. */
-const SOLAR_DUTY = 0.40;
 
 /* The renewable share a city starts with, measured the way the target is: as a
    share of the energy DELIVERED across a day, not of nameplate capacity.
