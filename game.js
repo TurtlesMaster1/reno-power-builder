@@ -79,14 +79,14 @@ const TILE_COLORS = {
 
 /* ----------------------------- POLICIES -------------------------------- */
 const POLICIES = [
-  { id:'lights',   name:'Turn Off Lights Campaign', cost:1e6,  annual:0,     demand:-0.02, morale:2,  tag:'green',  desc:'Public education to cut household waste. Cheap, small impact.' },
+  { id:'lights',   name:'Lights-Off Campaign',      cost:1e6,  annual:0,     demand:-0.02, morale:2,  tag:'green',  desc:'Public education to cut household waste. Cheap, small impact.' },
   { id:'code',     name:'Building Energy Code',     cost:5e6,  annual:0,     demand:-0.04, morale:1,  tag:'green',  desc:'Efficiency standards lower demand from new construction.' },
-  { id:'ev',       name:'EV Incentive Program',     cost:8e6,  annual:0,     demand:-0.01, morale:3,  tag:'green',  desc:'Shifts load toward daytime solar hours; modest demand cut.' },
+  { id:'ev',       name:'EV Incentives',            cost:8e6,  annual:0,     demand:-0.01, morale:3,  tag:'green',  desc:'Shifts load toward daytime solar hours; modest demand cut.' },
   { id:'carbon',   name:'Carbon Tax',               cost:0,    annual:10e6,  demand:0,     morale:-3, tag:'yellow', desc:'Generates revenue, but unpopular and politically risky.' },
-  { id:'weather',  name:'Weatherization Assistance',cost:15e6, annual:0,     demand:-0.08, morale:8,  tag:'green',  desc:'Insulation for low-income homes. Big demand cut, big morale gain.' },
-  { id:'greendc',  name:'Green DC Tax Incentive',   cost:0,    annual:-5e6,  demand:0,     morale:0,  tag:'yellow', desc:'Attracts data centers (+growth) that must run on renewables.', dcBonus:0.05 },
-  { id:'response', name:'Demand Response Program',  cost:3e6,  annual:0,     demand:0,     morale:0,  tag:'green',  desc:'Shave 12% off peak deficit — a buffer against blackouts.', peakShave:0.12 },
-  { id:'rate',     name:'Rate Assistance Program',  cost:0,    annual:-8e6,  demand:0,     morale:5,  tag:'yellow', desc:'Subsidizes bills for low income; softens price-related anger.', moraleBuffer:true },
+  { id:'weather',  name:'Weatherization',           cost:15e6, annual:0,     demand:-0.08, morale:8,  tag:'green',  desc:'Insulation for low-income homes. Big demand cut, big morale gain.' },
+  { id:'greendc',  name:'Green DC Incentive',       cost:0,    annual:-5e6,  demand:0,     morale:0,  tag:'yellow', desc:'Attracts data centers (+growth) that must run on renewables.', dcBonus:0.05 },
+  { id:'response', name:'Demand Response',          cost:3e6,  annual:0,     demand:0,     morale:0,  tag:'green',  desc:'Shave 12% off peak deficit — a buffer against blackouts.', peakShave:0.12 },
+  { id:'rate',     name:'Rate Assistance',          cost:0,    annual:-8e6,  demand:0,     morale:5,  tag:'yellow', desc:'Subsidizes bills for low income; softens price-related anger.', moraleBuffer:true },
   { id:'nuclear',  name:'Nuclear Approval',         cost:10e6, annual:0,     demand:0,     morale:-5, tag:'red',    desc:'Overcome NIMBY politics to unlock nuclear plants in the menu.', unlockNuclear:true },
   { id:'coalban',  name:'Coal Phase-Out Law',       cost:0,    annual:5e6,   demand:0,     morale:-2, tag:'yellow', desc:'Bans new coal and penalizes existing plants over time.', banCoal:true },
 ];
@@ -182,6 +182,7 @@ function newState(cityKey){
     yrSold:0, yrHours:0,        // energy actually billed this year (see yearEnd)
     yrGen:0, yrRenew:0,         // energy generated / renewable share, this year
     yearRenewShare:0,           // last completed year's renewable share
+    co2Start:0, renewStart:0,   // the grid as inherited, for the end-of-run card
     mix:{},                     // live generation by source, rebuilt each frame
     targetHeldYears:0,          // consecutive clean years at/above the target
     homeSprites:0, dcSprites:0, dcRate:c.r_dc, homeRate:c.r_homes,
@@ -212,6 +213,13 @@ function newState(cityKey){
   // economy: revenue base covers starting costs + ~30% margin at baseline price.
   // demandStart pins that calibration to the year-1 customer base so revenue can
   // scale with the city instead of staying frozen (see yearEnd).
+  // Snapshot the grid as it was handed over, so the ending can report what the
+  // player changed rather than only where they finished. CO2 is a flat annual
+  // rate and can be read straight off; the renewable share cannot, because the
+  // reading above was deliberately taken at night — see avgRenewShare().
+  s.co2Start = s.co2;
+  s.renewStart = avgRenewShare(s);
+  recalcGeneration(s, 0.8);       // put the night reference back
   const startCost = annualCosts(s);
   s.revenueBase = startCost * REVENUE_MARGIN + REVENUE_FLOOR;
   s.demandStart = rawDemand * s.demandScale;
@@ -934,6 +942,26 @@ function recalcGeneration(s, tOverride){
      and firm capacity matter, which is the actual lesson. */
   s.renewPct = gen>0 ? renew/gen : 0;
 }
+/* Renewable share of a full day's generation, sampled across the daylight
+   curve rather than read off a single instant.
+
+   Any one reading is the wrong number to keep: at midnight solar contributes
+   nothing and the share collapses, at noon it is at its best. The end-of-run
+   card compares where the city finished against where it started, and it was
+   taking the starting figure from the NIGHT reference newState() uses to size
+   demand — so Reno, a 41% city, was being reported as having started at 24%
+   and the player was credited for a rise that never happened.
+
+   Sampling is honest and it costs nothing: this runs once, at city creation.
+   recalcGeneration() is a pure function of (buildings, time, demand, charge),
+   so the caller restores the live figures by simply calling it again. */
+function avgRenewShare(s){
+  const N = 24;
+  let g = 0, r = 0;
+  for(let i=0;i<N;i++){ recalcGeneration(s, (i+0.5)/N); g += s.gen; r += s.renewGen; }
+  return g>0 ? r/g : 0;
+}
+
 function currentDemand(s){
   // homesNow/dcsNow compound incrementally in update(), so rate changes (price,
   // morale, outages…) only bend FUTURE growth instead of rescaling history
@@ -1189,8 +1217,44 @@ function gameOver(win, msg, force){
   const title=document.getElementById('end-title');
   title.textContent = win?'🎉 You Win!':'Game Over';
   title.className = win?'win':'lose';
-  document.getElementById('end-msg').textContent=msg;
+  document.getElementById('end-msg').textContent = msg || '';
+  document.getElementById('end-stats').innerHTML = endStats();
   box.classList.remove('hidden');
+}
+
+/* The end-of-run scorecard. Everything is reported against where the city
+   started, because "62% renewable" means nothing without "you were handed
+   41%", and the CO2 line is the one the whole game is an argument about. */
+function endStats(){
+  const share = S.yearRenewShare || ytdRenewShare();
+  const tgt = S.city.target;
+  const rows = [];
+  const row = (k, v, cls) => rows.push(`<span>${k}</span><b class="${cls||''}">${v}</b>`);
+
+  row('Years run', `${S.year} of ${S.city.year_target}`);
+  row('Renewable share',
+      `${Math.round(S.renewStart*100)}% → ${Math.round(share*100)}%`,
+      share >= tgt ? 'good' : 'bad');
+  row('Target', `${Math.round(tgt*100)}%`);
+  if(S.targetHeldYears>0)
+    row('Held for', `${S.targetHeldYears} yr${S.targetHeldYears>1?'s':''}`, 'good');
+
+  // CO2 as a rate, then as something a person can picture. 4.6 t/yr is the EPA
+  // figure for an average US car, the same conversion the build log uses.
+  const cut = S.co2Start - S.co2;
+  row('CO₂ each year', `${fmtTons(S.co2Start)} → ${fmtTons(S.co2)}`, cut>0?'good':cut<0?'bad':'');
+  if(Math.abs(cut) > 1000)
+    row(cut>0 ? 'Equivalent to taking off the road' : 'Equivalent to putting on the road',
+        `${Math.round(Math.abs(cut)/4.6).toLocaleString()} cars`, cut>0?'good':'bad');
+
+  const dp = S.price - S.city.baseline;
+  row('Electricity price',
+      `$${S.city.baseline.toFixed(2)} → $${S.price.toFixed(2)}`,
+      Math.abs(dp) < 0.005 ? '' : dp>0 ? 'bad' : 'good');
+  row('Morale', `${Math.round(S.morale)}%`,
+      S.morale>=60 ? 'good' : S.morale<35 ? 'bad' : '');
+  row('Budget left', S.city.sandbox ? '∞' : fmtMoney(S.budget), S.budget<0?'bad':'');
+  return rows.join('');
 }
 
 /* ----------------------------- ACTIONS --------------------------------- */
@@ -1284,6 +1348,7 @@ function serializeState(s){
     batterySoC:s.batterySoC, blackoutYear:s.blackoutYear,
     bankruptYears:s.bankruptYears, targetHeldYears:s.targetHeldYears,
     yearRenewShare:s.yearRenewShare,
+    co2Start:s.co2Start, renewStart:s.renewStart,
     peakShave:s.peakShave, moraleBuffer:s.moraleBuffer,
     nuclearUnlocked:s.nuclearUnlocked, coalBanned:s.coalBanned,
     policies:[...s.policies],
@@ -1330,7 +1395,8 @@ function restoreState(d){
   }
   const scalars = ['time','year','speed','budget','morale','price','fuelMult','demandMult',
     'homesNow','dcsNow','homeRate','dcRate','homeSprites','dcSprites','batterySoC',
-    'blackoutYear','bankruptYears','targetHeldYears','yearRenewShare','peakShave','moraleBuffer','nuclearUnlocked','coalBanned'];
+    'blackoutYear','bankruptYears','targetHeldYears','yearRenewShare','peakShave','moraleBuffer','nuclearUnlocked','coalBanned',
+    'co2Start','renewStart'];
   for(const k of scalars) if(d[k]!==undefined) s[k]=d[k];
   s.policies = new Set(d.policies||[]);
   recomputePolicyAnnual(s);
@@ -1675,7 +1741,7 @@ function log(msg, cls){
   S.log.unshift({msg,cls,id:_logId++});
   if(S.log.length>5) S.log.pop();
   const el=document.getElementById('event-log');
-  el.innerHTML=S.log.map(l=>`<div class="log-item ${l.cls||''}">${l.msg}</div>`).join('');
+  el.innerHTML=S.log.map(l=>`<div class="log-item frame-panel ${l.cls||''}">${l.msg}</div>`).join('');
 }
 
 /* ----------------------------- BUILD MENU ------------------------------ */
@@ -1684,7 +1750,7 @@ function refreshBuildMenu(){
   wrap.innerHTML='';
   if(S.tab==='policies'){ renderPolicies(wrap); return; }
   if(S.tab==='demolish'){
-    wrap.innerHTML=`<div class="build-card" style="cursor:default"><div class="bc-name">Demolish mode</div>
+    wrap.innerHTML=`<div class="build-card frame-panel" style="cursor:default"><div class="bc-name">Demolish mode</div>
       <div class="bc-line">Click any building on the map to remove it. Plants cost 20% of build price to decommission.</div></div>`;
     return;
   }
@@ -1696,7 +1762,7 @@ function refreshBuildMenu(){
     const cantAfford = S.budget<p.build && !S.dev.freeBuild;
     const card=document.createElement('button');
     card.type='button';
-    card.className='build-card'+(S.placeMode===key?' selected':'')+((locked||cantAfford)?' disabled':'');
+    card.className='build-card frame-panel'+(S.placeMode===key?' selected':'')+((locked||cantAfford)?' disabled':'');
     card.setAttribute('aria-pressed', S.placeMode===key?'true':'false');
     let lines = p.cap>0 ? `${fmtMWh(p.cap)}/yr` : (p.store?`stores ${fmtMWh(p.store)}`:'');
     let cost2 = p.fuel>0 ? `fuel ~${fmtMoney(p.fuel*S.fuelMult)}/yr` : `op ${fmtMoney(p.op)}/yr`;
@@ -1725,18 +1791,19 @@ function renderPolicies(wrap){
   for(const pol of POLICIES){
     const passed=S.policies.has(pol.id);
     const card=document.createElement('div');
-    card.className='build-card policy-card';
+    card.className='build-card policy-card frame-panel';
     card.title=`${pol.name}\n\n${pol.desc}`;   // full text — the card clamps it to 2 lines
     const ann = pol.id==='carbon'?`+${fmtMoney(10e6)}/yr`:(pol.annual?`−${fmtMoney(Math.abs(pol.annual))}/yr`:'one-time');
     const eff = [];
     if(pol.demand) eff.push(`${pol.demand>0?'+':''}${Math.round(pol.demand*100)}% demand`);
     if(pol.morale) eff.push(`${pol.morale>0?'+':''}${pol.morale} morale`);
-    card.innerHTML=`<div class="bc-top"><span class="bc-name">${pol.name}</span>
-      <span class="policy-tag tag-${pol.tag}">${TAG_LABEL[pol.tag]||pol.tag}</span></div>
-      <div class="bc-cost">${pol.cost>0?fmtMoney(pol.cost):'Free'} · ${ann}${eff.length?' · ':''}<span class="bc-eff">${eff.join(' · ')}</span></div>
+    card.innerHTML=`<div class="bc-name">${pol.name}</div>
+      <div class="pc-meta"><span class="policy-tag tag-${pol.tag}">${TAG_LABEL[pol.tag]||pol.tag}</span>
+      <span>${pol.cost>0?fmtMoney(pol.cost):'Free'} · ${ann}</span></div>
+      ${eff.length?`<div class="bc-line bc-eff">${eff.join(' · ')}</div>`:''}
       <div class="bc-desc">${pol.desc}</div>`;
     const btn=document.createElement('button');
-    btn.className='pass-btn'+(passed?' active':'');
+    btn.className='pass-btn frame-btn'+(passed?' active':'');
     btn.textContent=passed?'✓ Active':'Pass';
     btn.disabled=passed || (S.budget<pol.cost && !S.dev.freeBuild);
     btn.onclick=()=>passPolicy(pol);
@@ -1963,7 +2030,7 @@ function buildCityCards(){
   if(save){
     const c=CITIES[save.city];
     const card=document.createElement('div');
-    card.className='city-card resume-card';
+    card.className='city-card resume-card frame-panel';
     card.tabIndex=0;
     card.innerHTML=`<div class="resume-tag">In progress</div>
       <h3>Continue</h3><div class="sub">${c.name}</div>
@@ -1981,7 +2048,7 @@ function buildCityCards(){
     const c=CITIES[key];
     const rp=Math.round(rawRenewPct(c)*100);
     const card=document.createElement('div');
-    card.className='city-card';
+    card.className='city-card frame-panel';
     card.tabIndex=0;
     card.setAttribute('role','button');
     card.setAttribute('aria-label',
@@ -2017,20 +2084,40 @@ function timeAgo(ts){
 }
 // Filled/empty stars as styled spans, so the rating does not depend on the font
 // having a distinct hollow-star glyph.
+/* Difficulty pips. Drawn as CSS blocks rather than a star glyph: the generated
+   pixel face is rasterised from a source that has no star, so U+2605 came out
+   as an empty box. A filled square is also just a better shape at this size —
+   a star is mush once it is nine pixels tall. */
 function stars(n){
   let out='';
-  for(let i=1;i<=3;i++) out += `<span class="star${i<=n?' on':''}">★</span>`;
+  for(let i=1;i<=3;i++) out += `<span class="pip${i<=n?' on':''}"></span>`;
   return out;
 }
 // Starting renewable share advertised on the card. This has to mirror
 // recalcGeneration()'s nameplate maths — including the city's solar and wind
 // multipliers — or the card promises one number and the HUD shows another a
 // second later (LA was off by 4 points).
+/* Mean of getSolarMult() over a full cycle: it is zero until 0.05, ramps to
+   full by 0.15, holds to 0.45, ramps back to zero by 0.55, and is zero after.
+   The two ramps average a half over 0.10 each and the plateau runs 0.30, so
+   0.05 + 0.30 + 0.05. Written as a constant rather than integrated at runtime
+   because it is a property of that curve, and if the curve changes this has to
+   be revisited deliberately. */
+const SOLAR_DUTY = 0.40;
+
+/* The renewable share a city starts with, measured the way the target is: as a
+   share of the energy DELIVERED across a day, not of nameplate capacity.
+
+   The two differ by a lot. Nameplate counts a solar farm at full output at
+   midnight, which is exactly the accounting error the simulation was rewritten
+   to stop making — so advertising "39% renewable" on the LA card and then
+   opening the game on a meter reading 27% made the interface look broken when
+   it was the card that was wrong. */
 function rawRenewPct(c){
   let tot=0,ren=0;
   for(const s in c.generation){
     let v=c.generation[s];
-    if(s==='solar') v*=c.solarMult; else if(s==='wind') v*=c.windMult;
+    if(s==='solar') v*=c.solarMult*SOLAR_DUTY; else if(s==='wind') v*=c.windMult;
     tot+=v; if(RENEW_SOURCES.has(s)) ren+=v;
   }
   return tot>0?ren/tot:0;

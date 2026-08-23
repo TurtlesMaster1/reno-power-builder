@@ -17,7 +17,12 @@
 <!-- Cache-busting version. Browsers hold on to these files hard: without a
      changing query a returning player (or you, mid-edit) silently keeps running
      the previous build. Bump RPB_V on every release. -->
-<link rel="stylesheet" href="style.css?v=11" />
+<!-- Generated: the pixel face and the 9-slice frames, both inlined as
+     data URIs so the page still makes no external requests.
+     Rebuild with tools/genfont.py and tools/genframes.py. -->
+<link rel="stylesheet" href="pixelfont.css?v=19" />
+<link rel="stylesheet" href="frames.css?v=19" />
+<link rel="stylesheet" href="style.css?v=19" />
 </head>
 <body>
 
@@ -48,42 +53,42 @@
            was previously nothing on screen that answered it. -->
       <div class="tb-stat clock" title="One year is one day/night cycle. Solar output follows the sun — watch the marker cross into dusk.">
         <label id="hud-clock-label">Midday</label>
-        <div class="daynight"><div id="hud-clock-mark" class="dn-mark"></div></div>
+        <div class="daynight frame-well"><div id="hud-clock-mark" class="dn-mark"></div></div>
       </div>
       <div class="tb-stat"><label>Budget</label><span id="hud-budget">$50M</span></div>
       <div class="tb-stat morale">
         <label>Morale</label>
-        <div class="bar"><div id="hud-morale-fill" class="bar-fill morale-fill"></div></div>
+        <div class="bar frame-well"><div id="hud-morale-fill" class="bar-fill morale-fill"></div></div>
         <span id="hud-morale-num">70%</span>
       </div>
       <div class="tb-speed" role="group" aria-label="Simulation speed">
-        <button data-speed="0" class="spd" aria-label="Pause (key 0)" title="Pause · 0"><svg viewBox="0 0 24 24" class="ico"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
-        <button data-speed="1" class="spd active" aria-label="Normal speed (key 1)" title="Normal speed · 1"><svg viewBox="0 0 24 24" class="ico"><path d="M8 5l11 7-11 7z"/></svg></button>
-        <button data-speed="2" class="spd" aria-label="Double speed (key 2)" title="2× speed · 2">2×</button>
-        <button data-speed="4" class="spd" aria-label="Quadruple speed (key 4)" title="4× speed · 4">4×</button>
+        <button data-speed="0" class="spd frame-btn" aria-label="Pause (key 0)" title="Pause · 0"><svg viewBox="0 0 24 24" class="ico"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+        <button data-speed="1" class="spd frame-btn active" aria-label="Normal speed (key 1)" title="Normal speed · 1"><svg viewBox="0 0 24 24" class="ico"><path d="M8 5l11 7-11 7z"/></svg></button>
+        <button data-speed="2" class="spd frame-btn" aria-label="Double speed (key 2)" title="2× speed · 2">2×</button>
+        <button data-speed="4" class="spd frame-btn" aria-label="Quadruple speed (key 4)" title="4× speed · 4">4×</button>
       </div>
     </div>
   </header>
 
   <!-- Sidebar -->
   <aside id="sidebar">
-    <div class="side-block">
+    <div class="side-block frame-panel">
       <div class="side-label">City map</div>
       <!-- square, because the board is: at 180x120 a third of the canvas was
            dead black margin the map could never reach -->
-      <canvas id="minimap" width="160" height="160" title="Click to jump the camera here"></canvas>
+      <canvas id="minimap" class="frame-well" width="160" height="160" title="Click to jump the camera here"></canvas>
     </div>
 
-    <div class="side-block">
+    <div class="side-block frame-panel">
       <div class="side-label">Clean energy</div>
       <div class="metric">
         <span class="m-label" title="Share of the electricity actually delivered so far this year that came from renewables. This is the number the target is judged on.">This year</span>
-        <div class="bar"><div id="hud-renew-fill" class="bar-fill renew-fill"></div></div>
+        <div class="bar frame-well"><div id="hud-renew-fill" class="bar-fill renew-fill"></div></div>
         <span id="hud-renew-num" class="m-val">39%</span>
       </div>
       <div class="metric live">
         <span class="m-label" title="Renewable share of what the grid is generating at this exact moment. Solar is zero at night, so this swings through the day.">Right now</span>
-        <div class="bar"><div id="hud-renew-live-fill" class="bar-fill renew-live-fill"></div></div>
+        <div class="bar frame-well"><div id="hud-renew-live-fill" class="bar-fill renew-live-fill"></div></div>
         <span id="hud-renew-live" class="m-val">39%</span>
       </div>
       <div class="metric target">
@@ -92,34 +97,34 @@
       </div>
       <div class="metric" id="hud-battery-wrap" style="display:none">
         <span class="m-label">Storage</span>
-        <div class="bar"><div id="hud-battery-fill" class="bar-fill battery-fill"></div></div>
+        <div class="bar frame-well"><div id="hud-battery-fill" class="bar-fill battery-fill"></div></div>
         <span id="hud-battery-num" class="m-val">0%</span>
       </div>
     </div>
 
-    <div class="side-block">
+    <div class="side-block frame-panel">
       <div class="side-label">Grid balance</div>
       <div class="kv"><span>Supply</span><b id="hud-supply">0</b></div>
       <div class="kv"><span>Demand</span><b id="hud-demand">0</b></div>
       <div class="kv margin"><span>Margin</span><b id="hud-margin">+0</b></div>
-      <div class="kv"><span>CO₂ / yr</span><b id="hud-co2">0</b></div>
+      <div class="kv"><span>CO₂/yr</span><b id="hud-co2">0</b></div>
     </div>
 
-    <div class="side-block">
-      <div class="side-label">Where power comes from</div>
-      <div id="mix-bar" class="mix-bar" role="img" aria-label="Live generation mix"></div>
+    <div class="side-block frame-panel">
+      <div class="side-label">Power mix</div>
+      <div id="mix-bar" class="mix-bar frame-well" role="img" aria-label="Live generation mix"></div>
       <div id="mix-legend" class="mix-legend"></div>
     </div>
 
-    <div id="blackout-warn" class="blackout-warn hidden" role="status">Rolling blackouts</div>
+    <div id="blackout-warn" class="blackout-warn hidden" role="status">Blackouts</div>
   </aside>
 
   <!-- Map -->
   <main id="map-wrap">
     <canvas id="map"></canvas>
     <div id="map-tint"></div>
-    <div id="place-hint" class="place-hint hidden"></div>
-    <div id="inspect" class="inspect hidden" role="tooltip"></div>
+    <div id="place-hint" class="place-hint frame-panel hidden"></div>
+    <div id="inspect" class="inspect frame-panel hidden" role="tooltip"></div>
     <div id="event-log" class="event-log"></div>
   </main>
 
@@ -133,7 +138,7 @@
     </div>
     <div class="build-content">
       <div id="build-items" class="build-items"></div>
-      <div class="price-control">
+      <div class="price-control frame-panel">
         <label for="price-slider"><span>Electricity price</span><b id="price-val">$0.12</b></label>
         <input type="range" id="price-slider" min="5" max="35" value="12" step="1" />
         <div class="price-base" id="price-base">baseline $0.12 / kWh</div>
@@ -144,16 +149,17 @@
 
 <!-- ================= END OVERLAY ================= -->
 <div id="end-overlay" class="screen overlay hidden">
-  <div class="end-box">
+  <div class="end-box frame-panel">
     <h2 id="end-title">Game Over</h2>
     <p id="end-msg"></p>
-    <button id="end-btn" class="big-btn">Back to City Select</button>
+    <div id="end-stats" class="end-stats frame-well"></div>
+    <button id="end-btn" class="big-btn frame-btn">Back to City Select</button>
   </div>
 </div>
 
 <script src="lib/three.min.js"></script>
-<script src="tiles_data.js?v=11"></script>
-<script src="renderer3d.js?v=11"></script>
-<script src="game.js?v=11"></script>
+<script src="tiles_data.js?v=14"></script>
+<script src="renderer3d.js?v=14"></script>
+<script src="game.js?v=14"></script>
 </body>
 </html>
