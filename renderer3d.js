@@ -27,7 +27,7 @@ const R3D = (() => {
   // Road network: the candidate lattice tiles, which of them are currently
   // paved, and a dirty flag so a burst of addBuilding() calls repaves once.
   let roadTiles = null, roadMeshes = null, roadPaved = null, roadsDirty = false;
-  let bridgeTiles = null, bridgeMeshes = null, bridgeSpan = null;
+  let bridgeTiles = null, bridgeMeshes = null, bridgeSpan = null, spanCount = 0;
   let recs = [];                    // building records {b, group, winMats, puffs, rotor, nb}
   let recByBuilding = new Map();
   let animTime = 0;                 // accumulated *game* time for animations
@@ -1223,21 +1223,35 @@ const R3D = (() => {
     /* Bridges, before the roads are drawn: a spanned water tile counts as paved
        for junction and centre-line purposes, so the road either side of a
        crossing reads as continuing rather than as two dead ends facing each
-       other across the water. */
+       other across the water.
+
+       The test is not "is this water bounded by road on both sides" on its own.
+       A river that happens to run along a grid line -- which the Reno one does,
+       almost due east-west -- gives a run of a dozen water street tiles with dry
+       land at each end, and that passed, so the first version of this laid a
+       bridge down the LENGTH of the river instead of across it. Two things fix
+       it: a run only counts as a crossing if it is short (nobody threads a
+       street grid down a watercourse, and MAX_SPAN is wider than any river on
+       these maps), and where both axes qualify the SHORTER run wins, which is
+       the one actually going bank to bank. */
+    const MAX_SPAN = 4;
     const spanned = new Uint8Array(N * N);      // 0 none, 1 spans along x, 2 along z
     if (bridgeTiles && bridgeTiles.length) {
       const isSpan = new Uint8Array(N * N);
       for (const t of bridgeTiles) isSpan[t.row * N + t.col] = 1;
-      // horizontal runs: a run of water street tiles with paved road at both ends
+      // qualifying run length through each tile on each axis; 0 = does not cross
+      const runX = new Uint8Array(N * N), runZ = new Uint8Array(N * N);
       for (let r = 0; r < N; r++) {
         let c = 0;
         while (c < N) {
           if (!isSpan[r * N + c]) { c++; continue; }
           let c1 = c;
           while (c1 + 1 < N && isSpan[r * N + c1 + 1]) c1++;
-          const left = c - 1 >= 0 && served[r * N + c - 1];
-          const right = c1 + 1 < N && served[r * N + c1 + 1];
-          if (left && right) for (let k = c; k <= c1; k++) spanned[r * N + k] = 1;
+          const len = c1 - c + 1;
+          const bounded = c - 1 >= 0 && served[r * N + c - 1] &&
+                          c1 + 1 < N && served[r * N + c1 + 1];
+          if (bounded && len <= MAX_SPAN)
+            for (let k = c; k <= c1; k++) runX[r * N + k] = len;
           c = c1 + 1;
         }
       }
@@ -1247,14 +1261,21 @@ const R3D = (() => {
           if (!isSpan[r * N + c]) { r++; continue; }
           let r1 = r;
           while (r1 + 1 < N && isSpan[(r1 + 1) * N + c]) r1++;
-          const up = r - 1 >= 0 && served[(r - 1) * N + c];
-          const down = r1 + 1 < N && served[(r1 + 1) * N + c];
-          // a tile already spanning east-west keeps that orientation: a
-          // crossroads in the middle of a river is not a thing worth modelling
-          if (up && down) for (let k = r; k <= r1; k++)
-            if (!spanned[k * N + c]) spanned[k * N + c] = 2;
+          const len = r1 - r + 1;
+          const bounded = r - 1 >= 0 && served[(r - 1) * N + c] &&
+                          r1 + 1 < N && served[(r1 + 1) * N + c];
+          if (bounded && len <= MAX_SPAN)
+            for (let k = r; k <= r1; k++) runZ[k * N + c] = len;
           r = r1 + 1;
         }
+      }
+      // shorter run wins; a crossroads in the middle of a river is not a thing
+      spanCount = 0;
+      for (let i = 0; i < N * N; i++) {
+        const a = runX[i], b = runZ[i];
+        if (!a && !b) continue;
+        spanned[i] = (a && (!b || a <= b)) ? 1 : 2;
+        spanCount++;
       }
       drawBridges(spanned, N);
     }
@@ -1872,6 +1893,20 @@ const R3D = (() => {
     for (const m of touched) if (m.instanceColor) m.instanceColor.needsUpdate = true;
   }
 
+  /* Counts of the things that are generated rather than placed, for checking
+     from the console or a test. Everything here is instanced and reachable
+     only from inside this module, so without it "did that bridge get built or
+     am I looking at a coincidence" is answered by squinting at a screenshot. */
+  function stats() {
+    let cars = 0;
+    if (carsList()) for (const c of carsList()) if (c.live) cars++;
+    let paved = 0;
+    if (roadPaved) for (let i = 0; i < roadPaved.length; i++) if (roadPaved[i]) paved++;
+    return { pavedTiles: paved, bridgeTiles: spanCount, cars,
+             lamps: lampPost ? LAMP_MAX : 0 };
+  }
+  const carsList = () => cars;
+
   function setHover(col, row, size, state) {
     if (!hoverMesh) return;
     if (col == null) { hoverMesh.visible = false; return; }
@@ -2072,6 +2107,6 @@ const R3D = (() => {
   return {
     init, ready, resize, buildWorld, addBuilding, removeBuilding, refreshBuilding,
     pickTile, pan, zoomAt, centerOn, setHover, render, setPixelScale,
-    viewQuad, lookAtTile, setSmog,
+    viewQuad, lookAtTile, setSmog, stats,
   };
 })();
