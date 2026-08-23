@@ -888,11 +888,12 @@ function recalcGeneration(s, tOverride){
      is about — and at night it is the difference between a margin you can trust
      and one that is 70% solar and about to vanish. */
   const mix = s.mix; for(const k in mix) delete mix[k];
-  const add = (k, v) => { if(v>0) mix[k] = (mix[k]||0) + v; };
+  const add = (k, v) => { mix[k] = (mix[k]||0) + Math.max(0, v); };
   for(const b of s.buildings){
     if(b.rooftop){            // houses upgraded with rooftop solar panels
       const out = PLANTS.rooftop.cap * solarMult;
-      gen += out; renew += out; clean += out; add('rooftop', out);
+      gen += out; renew += out; clean += out;
+      add('rooftop', out);    // listed at zero after dusk, not dropped
     }
     if(b.kind!=='plant') continue;
     const p = PLANTS[b.plant];
@@ -916,7 +917,7 @@ function recalcGeneration(s, tOverride){
   const soc = s.batterySoC!=null ? s.batterySoC : 1;
   const batt = (battery>0 && soc>0) ? Math.max(0, s.demand - gen) : 0;
   gen += batt; renew += batt; clean += batt;
-  add('battery', batt);
+  if(battery>0) add('battery', batt);   // only once storage has been built
   s.batteryDispatch = batt;
   s.batteryStore = battery;        // total storage capacity (for the SoC meter)
   s.gen=gen; s.renewGen=renew; s.cleanGen=clean; s.co2=co2;
@@ -1384,7 +1385,98 @@ function render(dt){
   } else if(S.hover){
     R3D.setHover(S.hover.col, S.hover.row, 1, 'plain');
   } else R3D.setHover(null);
+  updateInspect();
   R3D.render(S, t, dt);
+}
+
+/* ----------------------------- INSPECT ----------------------------------
+   Hovering a tile says what is on it and what it is doing RIGHT NOW. Without
+   this everything the player builds is write-only: you place a solar farm,
+   watch it appear, and then have no way to find out that after dusk it is
+   contributing nothing — which is the single fact the game most wants you to
+   internalise. */
+
+// tiles record their building only at the footprint origin, so walk back up to
+// the largest footprint in the game to find the one covering this tile
+function buildingAt(tile){
+  if(!tile || !S) return null;
+  for(let dr=0; dr<3; dr++) for(let dc=0; dc<3; dc++){
+    const row=tile.row-dr, col=tile.col-dc;
+    const t = S.tiles[row] && S.tiles[row][col];
+    const b = t && t.building;
+    if(b && tile.col < b.col+b.size && tile.row < b.row+b.size) return b;
+  }
+  return null;
+}
+
+// what this one plant is generating at this instant — the same derating
+// recalcGeneration() applies, for one building instead of all of them
+function liveOutput(b){
+  const p = b.plant && PLANTS[b.plant];
+  if(!p || p.store) return 0;
+  let out = b.cap;
+  if(p.solar) out *= getSolarMult((S.time/YEAR_SECONDS)%1) * S.city.solarMult;
+  else if(p.wind) out *= S.city.windMult;
+  return out;
+}
+
+const HOUSE_LABEL = { home:'Detached house', townhouse:'Townhouse', apartment:'Apartment block',
+  shop:'Corner shop', civic:'School', office:'Office tower', warehouse:'Warehouse',
+  datacenter:'Data centre' };
+
+function inspectHTML(b){
+  const row=(k,v)=>`<div class="insp-row"><span>${k}</span><b>${v}</b></div>`;
+  if(b.plant){
+    const p = PLANTS[b.plant];
+    const out = liveOutput(b), rated = p.store ? 0 : b.cap;
+    let h = `<div class="insp-title">${p.name}</div>`;
+    if(p.store){
+      h += row('Stores', fmtMWh(p.store));
+      h += row('Charge', Math.round(S.batterySoC*100)+'%');
+      h += row('Dispatching', fmtMWh(S.batteryStore>0 ? S.batteryDispatch*(p.store/S.batteryStore) : 0));
+    } else {
+      h += row('Output now', fmtMWh(out));
+      if(out < rated*0.999) h += row('Rated', fmtMWh(rated));
+    }
+    h += row('Running cost', fmtMoney(p.op*b.capRatio + p.fuel*b.capRatio*S.fuelMult)+'/yr');
+    if(p.co2>0) h += row('CO₂', fmtTons(p.co2*b.capRatio)+'/yr');
+    if(p.solar && out<=0) h += `<div class="insp-note bad">The sun is down. This is producing nothing.</div>`;
+    else if(p.solar) h += `<div class="insp-note">Output follows the sun — zero after dusk.</div>`;
+    if(S.placeMode==='demolish') h += `<div class="insp-note">Click to demolish · ${fmtMoney(p.build*0.2)}</div>`;
+    return h;
+  }
+  const label = HOUSE_LABEL[b.kind] || b.kind;
+  let h = `<div class="insp-title">${label}</div>`;
+  if(b.kind==='datacenter'){
+    h += row('Draws', fmtMWh(S.city.mwh_dc));
+    h += `<div class="insp-note">Round the clock, every day of the year.</div>`;
+  } else if(RES_KINDS.has(b.kind)){
+    h += row('Homes here', b.kind==='apartment' ? '~24' : b.kind==='townhouse' ? '~4' : '1');
+    h += row('Rooftop solar', b.rooftop ? 'fitted' : 'none');
+    if(!b.rooftop && S.placeMode==='rooftop') h += `<div class="insp-note">Click to fit panels.</div>`;
+  } else {
+    h += `<div class="insp-note">Part of the neighbourhood — draws no power of its own.</div>`;
+  }
+  return h;
+}
+
+function updateInspect(){
+  const el = document.getElementById('inspect');
+  // suppressed while placing: the placement highlight and the hint bar are
+  // already saying what will happen, and a second floating panel fights them
+  const busy = S.placeMode && S.placeMode!=='demolish' && S.placeMode!=='rooftop';
+  const b = busy ? null : buildingAt(S.hover);
+  if(!b || !S.hoverPx){ el.classList.add('hidden'); return; }
+  el.innerHTML = inspectHTML(b);
+  el.classList.remove('hidden');
+  // keep it inside the map: flip to the other side of the cursor near an edge
+  const wrap = el.parentElement.getBoundingClientRect();
+  const w = el.offsetWidth, h = el.offsetHeight, PAD = 8, OFF = 16;
+  let x = S.hoverPx.x + OFF, y = S.hoverPx.y + OFF;
+  if(x + w + PAD > wrap.width)  x = S.hoverPx.x - w - OFF;
+  if(y + h + PAD > wrap.height) y = S.hoverPx.y - h - OFF;
+  el.style.left = Math.max(PAD, x)+'px';
+  el.style.top  = Math.max(PAD, y)+'px';
 }
 
 /* ----------------------------- MINIMAP --------------------------------- */
@@ -1443,10 +1535,14 @@ function mixRows(){
   const rows = [];
   let swept = 0;
   for(const k in merged){
-    if(total>0 && merged[k]/total < 0.01){ swept += merged[k]; continue; }
+    // a source at exactly zero is idle, not negligible: it keeps its own row so
+    // the player can see that the capacity is there and doing nothing
+    if(merged[k] > 0 && total > 0 && merged[k]/total < 0.01){ swept += merged[k]; continue; }
     rows.push({ key:k, mwh:merged[k], pct: total>0 ? merged[k]/total : 0 });
   }
   if(swept>0) rows.push({ key:'other', mwh:swept, pct: total>0 ? swept/total : 0 });
+  // biggest first, but idle sources sink to the bottom rather than tying at the
+  // top of a list sorted only by output
   rows.sort((a,b) => b.mwh - a.mwh);
   return { rows, total };
 }
@@ -1728,6 +1824,7 @@ function setupInput(){
     } else if(dragId===null){
       S.hover = screenToTile(p.x, p.y);
     }
+    S.hoverPx = p;               // the inspect tooltip follows the cursor
   });
 
   const endPointer = e=>{
@@ -1747,7 +1844,7 @@ function setupInput(){
   canvas.addEventListener('pointerup', endPointer);
   canvas.addEventListener('pointercancel', endPointer);
   // the highlight used to stick on the last hovered tile after leaving the map
-  canvas.addEventListener('pointerleave', ()=>{ if(dragId===null && S) S.hover=null; });
+  canvas.addEventListener('pointerleave', ()=>{ if(dragId===null && S){ S.hover=null; S.hoverPx=null; } });
   // right-click is a camera gesture here, not a context menu
   canvas.addEventListener('contextmenu', e=>e.preventDefault());
 

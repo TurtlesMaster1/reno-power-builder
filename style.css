@@ -396,6 +396,26 @@ body{
   pointer-events:none; z-index:5; white-space:nowrap;
 }
 
+/* ---------- Inspect tooltip ----------
+   Follows the cursor over the map. Everything the player built was previously
+   write-only: you could place a solar farm and then never find out what it was
+   doing, least of all that it was doing nothing because the sun had set. */
+.inspect{
+  position:absolute; z-index:6; pointer-events:none;
+  min-width:172px; max-width:236px;
+  background:var(--panel); color:var(--text-2);
+  border:3px solid var(--wood);
+  box-shadow:0 0 0 2px var(--wood-dark), 3px 3px 0 rgba(0,0,0,.42);
+  padding:8px 10px; font-size:11px; line-height:1.55;
+}
+.insp-title{ font-size:12px; font-weight:700; color:var(--wood-dark); margin-bottom:4px; }
+.insp-row{ display:flex; justify-content:space-between; gap:10px; }
+.insp-row b{ color:var(--text); font-weight:700;
+  font-family:var(--mono); font-variant-numeric:tabular-nums; }
+.insp-note{ margin-top:5px; padding-top:5px; border-top:1px solid var(--line);
+  color:var(--amber-deep); font-weight:600; }
+.insp-note.bad{ color:var(--red); }
+
 .event-log{
   position:absolute; top:14px; right:14px; width:314px; display:flex;
   flex-direction:column; gap:6px; pointer-events:none; z-index:4;

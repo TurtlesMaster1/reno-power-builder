@@ -17,7 +17,7 @@
 <!-- Cache-busting version. Browsers hold on to these files hard: without a
      changing query a returning player (or you, mid-edit) silently keeps running
      the previous build. Bump RPB_V on every release. -->
-<link rel="stylesheet" href="style.css?v=8" />
+<link rel="stylesheet" href="style.css?v=10" />
 </head>
 <body>
 
@@ -117,6 +117,7 @@
     <canvas id="map"></canvas>
     <div id="map-tint"></div>
     <div id="place-hint" class="place-hint hidden"></div>
+    <div id="inspect" class="inspect hidden" role="tooltip"></div>
     <div id="event-log" class="event-log"></div>
   </main>
 
@@ -149,8 +150,8 @@
 </div>
 
 <script src="lib/three.min.js"></script>
-<script src="tiles_data.js?v=8"></script>
-<script src="renderer3d.js?v=8"></script>
-<script src="game.js?v=8"></script>
+<script src="tiles_data.js?v=10"></script>
+<script src="renderer3d.js?v=10"></script>
+<script src="game.js?v=10"></script>
 </body>
 </html>
