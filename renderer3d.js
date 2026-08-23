@@ -24,6 +24,9 @@ const R3D = (() => {
   let propByTile = new Map();       // tileKey -> [{mesh, idx, matrix}] for hide/restore
   let hoverMesh = null;
   let worldGroup = null;            // everything map-related (cleared on rebuild)
+  // Road network: the candidate lattice tiles, which of them are currently
+  // paved, and a dirty flag so a burst of addBuilding() calls repaves once.
+  let roadTiles = null, roadMeshes = null, roadPaved = null, roadsDirty = false;
   let recs = [];                    // building records {b, group, winMats, puffs, rotor, nb}
   let recByBuilding = new Map();
   let animTime = 0;                 // accumulated *game* time for animations
@@ -1045,7 +1048,17 @@ const R3D = (() => {
 
      Three instanced meshes for the whole network, no per-tile objects. Roads
      are laid on buildable ground only — water, mountain and forest have no
-     street grid, so a road never runs up a cliff or into a river. */
+     street grid, so a road never runs up a cliff or into a river.
+
+     A street tile is only PAVED once development reaches it. The lattice covers
+     the whole map, but paving all of it drew a full city grid of empty asphalt
+     across open desert from turn one, which made the map read as a finished
+     metropolis nobody lived in and hid the actual town inside it. Paving
+     follows the buildings instead: a candidate tile becomes road when something
+     is built within ROAD_REACH tiles of it, so the network grows outward with
+     the city and the frontier ends in stubs at the edge of town. The instance
+     buffers are allocated for every candidate once and rewritten in place, so
+     extending the network costs no allocation. */
   const ROAD_ON = new Set(['grass', 'desert', 'suburban', 'urban-medium', 'urban-dense', 'industrial']);
   /* The sidewalk is a full-tile slab and the carriageway is inset on top of it,
      so the carriageway must be the TALLER of the two or the sidewalk simply
@@ -1054,11 +1067,14 @@ const R3D = (() => {
      not from the geometry. */
   const KERB_H = 0.040, ROAD_H = 0.052, LANE = 0.80;
 
+  // How far a road reaches past the last building. 2 keeps one block of frontage
+  // around the built-up edge without throwing asphalt across open country.
+  const ROAD_REACH = 2;
+
   function addRoads(tiles, S) {
     const streets = tiles.filter(t => t.street && ROAD_ON.has(t.type));
-    if (!streets.length) return;
-    const at = (r, c) => (S.tiles[r] && S.tiles[r][c]) || null;
-    const paved = t => !!(t && t.street && ROAD_ON.has(t.type));
+    roadTiles = streets; roadPaved = null; roadsDirty = true;
+    if (!streets.length) { roadMeshes = null; return; }
 
     const walkMat = new THREE.MeshStandardMaterial({ color: srgb('#a8a49b'), roughness: 0.95 });
     const roadMat = new THREE.MeshStandardMaterial({ color: srgb('#43434a'), roughness: 0.92 });
@@ -1070,17 +1086,49 @@ const R3D = (() => {
     const mark = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.012, 1), markMat, streets.length * 2);
     walk.receiveShadow = true; road.receiveShadow = true;
     walk.castShadow = false; road.castShadow = false; mark.castShadow = false;
+    // instance bounds start empty and grow as the town does, so leave culling
+    // to the group rather than to a bounding sphere computed from nothing
+    walk.frustumCulled = false; road.frustumCulled = false; mark.frustumCulled = false;
 
+    roadMeshes = { walk, road, mark };
+    worldGroup.add(walk); worldGroup.add(road); worldGroup.add(mark);
+    updateRoads(S);
+  }
+
+  /* Recompute which candidate street tiles are paved and rewrite the instance
+     matrices in place. Cheap enough to run whenever the building set changes:
+     one pass stamping footprints into a proximity grid, one pass over the
+     candidates. Junction and centre-line detection read the PAVED set rather
+     than the lattice, so a frontier stub gets no centre line and the last
+     junction before open country reads as a corner instead of a crossroads. */
+  function updateRoads(S) {
+    if (!roadMeshes || !roadTiles) return;
+    const N = GRIDN;
+    const near = new Uint8Array(N * N);
+    for (const b of S.buildings) {
+      const sz = b.size || 1;
+      const r0 = Math.max(0, b.row - ROAD_REACH), r1 = Math.min(N - 1, b.row + sz - 1 + ROAD_REACH);
+      const c0 = Math.max(0, b.col - ROAD_REACH), c1 = Math.min(N - 1, b.col + sz - 1 + ROAD_REACH);
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) near[r * N + c] = 1;
+    }
+    const served = new Uint8Array(N * N);
+    for (const t of roadTiles) if (near[t.row * N + t.col]) served[t.row * N + t.col] = 1;
+    roadPaved = served;
+
+    const walk = roadMeshes.walk, road = roadMeshes.road, mark = roadMeshes.mark;
+    const paved = (r, c) => r >= 0 && c >= 0 && r < N && c < N && served[r * N + c] === 1;
     const m = new THREE.Matrix4(), v = new THREE.Vector3(),
       q = new THREE.Quaternion(), s3 = new THREE.Vector3();
+    const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
     let mi = 0;
-    streets.forEach((t, i) => {
+    roadTiles.forEach((t, i) => {
+      if (!paved(t.row, t.col)) { walk.setMatrixAt(i, hidden); road.setMatrixAt(i, hidden); return; }
       const x = worldX(t.col), z = worldZ(t.row);
       m.compose(v.set(x, KERB_H / 2, z), q.identity(), s3.set(1, 1, 1));
       walk.setMatrixAt(i, m);
 
-      const runsZ = paved(at(t.row - 1, t.col)) || paved(at(t.row + 1, t.col));
-      const runsX = paved(at(t.row, t.col - 1)) || paved(at(t.row, t.col + 1));
+      const runsZ = paved(t.row - 1, t.col) || paved(t.row + 1, t.col);
+      const runsX = paved(t.row, t.col - 1) || paved(t.row, t.col + 1);
       const junction = runsZ && runsX;
       // inset across the road only, so the carriageway never breaks along it
       const sx = junction ? 1 : (runsZ ? LANE : 1);
@@ -1100,13 +1148,12 @@ const R3D = (() => {
     });
     // park the unused dash instances out of sight rather than leaving them at
     // the origin, where they would stack into a bright blob at the map centre
-    const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
     for (let k = mi; k < mark.count; k++) mark.setMatrixAt(k, hidden);
 
     walk.instanceMatrix.needsUpdate = true;
     road.instanceMatrix.needsUpdate = true;
     mark.instanceMatrix.needsUpdate = true;
-    worldGroup.add(walk); worldGroup.add(road); worldGroup.add(mark);
+    roadsDirty = false;
   }
 
   /* --------------------------- wind ------------------------------------
@@ -1210,6 +1257,7 @@ const R3D = (() => {
   function addBuilding(S, b) {
     if (S !== boundState || !worldGroup) return;     // world not built (yet) for this state
     if (recByBuilding.has(b)) return;
+    roadsDirty = true;                               // the road network follows development
     const key = b.plant || b.kind;
     const builder = BUILDERS[key];
     if (!builder) return;
@@ -1289,6 +1337,7 @@ const R3D = (() => {
     }
     recByBuilding.delete(b);
     recs = recs.filter(r => r !== rec);
+    roadsDirty = true;
   }
 
   /* --------------------------- camera controls ------------------------ */
@@ -1459,6 +1508,10 @@ const R3D = (() => {
       tintEl.style.background = layers.length
         ? layers.map(c => `linear-gradient(${c},${c})`).join(',') : 'none';
     }
+
+    // One repave per frame at most: placing or demolishing sets the flag, a
+    // year of organic growth can set it dozens of times before we get here.
+    if (roadsDirty && boundState) updateRoads(boundState);
 
     renderer.render(scene, camera);
   }

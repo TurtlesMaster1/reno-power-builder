@@ -1,12 +1,20 @@
 /* =========================================================================
    Reno Power Builder — interface
 
-   The map is the subject; the interface is an instrument panel around it, so
-   the chrome is deliberately quiet: near-neutral greys rather than the usual
-   navy, hairline rules instead of heavy panels, and a single warm accent that
-   stands for electricity. Colour is reserved for meaning — amber for money and
-   power, green/red only for a state the player has to act on — so a red number
-   still reads as an alarm.
+   The chrome is a wooden instrument panel around the map: parchment cards in
+   carved frames, warm ink, and a gold accent that stands for electricity. The
+   reference is the cosy-sim menu — Stardew Valley's inventory and shop panels —
+   rather than the dark analytics dashboard this used to be, because the subject
+   is a town you are looking after, not a telemetry feed.
+
+   Every frame is drawn with borders and box-shadows, no images: an outer dark
+   keyline, a wood band, an inner dark keyline, then the parchment face. That
+   four-step edge is what makes a flat rectangle read as a carved panel, and it
+   costs nothing to load.
+
+   Colour is still reserved for meaning — gold for money and power, green/red
+   only for a state the player has to act on — so a red number still reads as
+   an alarm against all this warmth.
 
    Numerals are tabular and monospaced throughout: these are live readouts and
    digits must not reflow as they tick.
@@ -15,34 +23,41 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root{
-  /* surfaces — warm-neutral charcoal, not blue */
-  --bg:#0b0c0e;
-  --panel:#131519;
-  --panel-2:#191c21;
-  --raised:#1f232a;
+  /* surfaces — stained wood behind, parchment in front */
+  --bg:#241710;
+  --panel:#f3dcae;          /* parchment: the face of every card */
+  --panel-2:#e7c98c;        /* deeper parchment: inset wells, secondary cards */
+  --raised:#fbeecb;         /* lit parchment: hover */
 
-  /* hairlines: borders are light-on-dark alpha so they sit on any surface */
-  --line:rgba(255,255,255,.07);
-  --line-strong:rgba(255,255,255,.13);
+  /* the frame stack, outside in */
+  --wood-dark:#40270f;      /* keyline: the carved outline */
+  --wood:#9c6b34;           /* the band between the keylines */
+  --wood-lit:#c9924f;       /* top-lit edge of the band */
 
-  /* text */
-  --text:#e9ebee;
-  --text-2:#9aa1ab;
-  --text-3:#666d78;
+  /* hairlines INSIDE a parchment face are warm and dark, not light-on-dark */
+  --line:rgba(64,39,15,.22);
+  --line-strong:rgba(64,39,15,.45);
+
+  /* ink */
+  --text:#3b2412;
+  --text-2:#6d4a26;
+  --text-3:#8f6b40;
 
   /* one accent: electricity */
-  --amber:#f0b429;
-  --amber-dim:rgba(240,180,41,.14);
+  --amber:#d8880f;
+  --amber-deep:#a45f06;
+  --amber-dim:rgba(216,136,15,.20);
 
-  /* signal colours, used sparingly */
-  --green:#3ecf8e;
-  --red:#f2555a;
-  --blue:#5aa9e6;
+  /* Signal colours, used sparingly. Darkened from the old dark-theme values:
+     a mint green that read clearly on charcoal is illegible on parchment. */
+  --green:#3f7d2b;
+  --red:#b8341f;
+  --blue:#2f6f9c;
 
   /* The world is rendered at half resolution and upscaled nearest-neighbour,
      so the interface is drawn to match: a pixel typeface for the chrome, hard
-     square corners, 1px hairlines and stepped shadows instead of blurs. Nothing
-     here is anti-aliased into a smooth curve, because nothing in the map is. */
+     square corners, and stepped shadows instead of blurs. Nothing here is
+     anti-aliased into a smooth curve, because nothing in the map is. */
   --font:"Silkscreen","Press Start 2P",ui-monospace,"Cascadia Mono","Consolas",monospace;
   --mono:ui-monospace,"Cascadia Mono","Roboto Mono",Menlo,Consolas,monospace;
 
@@ -91,17 +106,18 @@ body{
   color:var(--text-3);
   font-weight:600;
 }
+/* a section heading on parchment can afford to be ink rather than a whisper */
+.side-label{ color:var(--wood-dark); opacity:.78; }
 
-.bolt{ width:1em; height:1em; fill:var(--amber); flex:none; }
+.bolt{ width:1em; height:1em; fill:var(--amber-deep); flex:none; }
 
 /* ---------- City select ------------------------------------------------ */
 #select-screen{
   display:flex; justify-content:center;
-  /* a coarse checker instead of a soft glow — the gradient was the least
-     pixel-art thing on the screen */
+  /* planks: a coarse warm weave rather than a soft glow */
   background:
-    repeating-conic-gradient(rgba(255,255,255,.014) 0% 25%, transparent 0% 50%)
-      50% / 16px 16px,
+    repeating-linear-gradient(0deg, rgba(0,0,0,.10) 0 2px, transparent 2px 46px),
+    repeating-linear-gradient(90deg, rgba(255,255,255,.022) 0 3px, transparent 3px 9px),
     var(--bg);
   overflow:auto;
 }
@@ -113,39 +129,51 @@ body{
 .title{
   display:flex; align-items:center; justify-content:center; gap:.4em;
   font-size:36px; font-weight:700; letter-spacing:-.02em; margin-bottom:8px;
+  color:var(--panel);
+  /* a carved sign: hard dark offset, no blur */
+  text-shadow:3px 3px 0 var(--wood-dark);
 }
-.title .bolt{ width:.82em; height:.82em; }
+.title .bolt{ width:.82em; height:.82em; fill:var(--amber); }
 .tagline{
-  color:var(--text-2); font-size:14.5px; margin-bottom:32px; text-align:center;
+  color:#d9bb8b; font-size:14.5px; margin-bottom:32px; text-align:center;
   max-width:64ch; margin-left:auto; margin-right:auto;
 }
 .credit{
-  color:var(--text-3); margin-top:30px; font-size:11px; letter-spacing:.08em;
+  color:#a3805a; margin-top:30px; font-size:11px; letter-spacing:.08em;
   text-transform:uppercase; text-align:center;
 }
 
-.city-cards{ display:grid; grid-template-columns:repeat(auto-fit,minmax(224px,1fr)); gap:14px; }
+.city-cards{ display:grid; grid-template-columns:repeat(auto-fit,minmax(224px,1fr)); gap:16px; }
 
 .city-card{
   background:var(--panel);
-  border:2px solid var(--line);
+  border:3px solid var(--wood);
   border-radius:var(--r-lg);
   padding:16px 16px 14px;
   cursor:pointer; text-align:left; position:relative; overflow:hidden;
-  box-shadow:4px 4px 0 rgba(0,0,0,.5);
+  box-shadow:0 0 0 2px var(--wood-dark),
+             inset 0 0 0 2px var(--wood-dark),
+             inset 0 3px 0 rgba(255,255,255,.35),
+             5px 5px 0 rgba(0,0,0,.42);
   /* stepped, not eased: motion in a pixel UI should snap */
   transition:border-color .1s steps(2), background .1s steps(2), transform .1s steps(2);
 }
-/* a hairline of accent along the top edge, revealed on hover — cheaper and
-   calmer than lifting the whole card with a shadow */
+/* a band of gold along the top edge, revealed on hover — cheaper and calmer
+   than lifting the whole card with a shadow */
 .city-card::before{
-  content:""; position:absolute; inset:0 0 auto 0; height:1px;
-  background:linear-gradient(90deg,transparent,var(--amber),transparent);
+  content:""; position:absolute; inset:2px 2px auto 2px; height:3px;
+  background:var(--amber);
   opacity:0; transition:opacity .16s;
 }
-.city-card:hover{ border-color:var(--amber); background:var(--panel-2); transform:translate(-2px,-2px); box-shadow:6px 6px 0 rgba(0,0,0,.5); }
-.city-card:hover::before{ opacity:.7; }
-.city-card h3{ font-size:17px; font-weight:650; letter-spacing:-.01em; margin-bottom:3px; }
+.city-card:hover{
+  border-color:var(--wood-lit); background:var(--raised); transform:translate(-2px,-2px);
+  box-shadow:0 0 0 2px var(--wood-dark),
+             inset 0 0 0 2px var(--wood-dark),
+             inset 0 3px 0 rgba(255,255,255,.45),
+             7px 7px 0 rgba(0,0,0,.42);
+}
+.city-card:hover::before{ opacity:1; }
+.city-card h3{ font-size:17px; font-weight:700; letter-spacing:-.01em; margin-bottom:3px; color:var(--wood-dark); }
 .city-card .sub{ color:var(--text-3); font-size:12px; margin-bottom:14px; min-height:30px; }
 .city-card .stat{
   display:flex; justify-content:space-between; align-items:baseline;
@@ -153,24 +181,24 @@ body{
   border-top:1px solid var(--line);
 }
 .city-card .stat:first-of-type{ border-top:0; }
-.city-card .stat b{ color:var(--text); font-weight:600; font-size:12.5px; }
+.city-card .stat b{ color:var(--text); font-weight:700; font-size:12.5px; }
 .city-card .difficulty{ margin-top:13px; font-size:11px; font-weight:600; color:var(--text-2); }
-.star{ color:var(--text-3); opacity:.45; }
-.star.on{ color:var(--amber); opacity:1; }
+.star{ color:var(--text-3); opacity:.4; }
+.star.on{ color:var(--amber-deep); opacity:1; }
 
-.resume-card{ border-color:rgba(62,207,142,.32); background:linear-gradient(165deg,rgba(62,207,142,.06),var(--panel) 55%); }
-.resume-card:hover{ border-color:rgba(62,207,142,.5); }
+.resume-card{ border-color:#6f9c4e; background:linear-gradient(165deg,rgba(79,157,58,.16),var(--panel) 55%); }
+.resume-card:hover{ border-color:#8cbb66; }
 .resume-card .difficulty{ color:var(--green); }
 .resume-tag{
-  position:absolute; top:16px; right:18px; color:var(--green);
-  background:rgba(62,207,142,.12); padding:3px 7px; border-radius:0;
-  border:1px solid rgba(62,207,142,.3);
+  position:absolute; top:16px; right:18px; color:#22450f;
+  background:#a8ce7d; padding:3px 7px; border-radius:0;
+  border:2px solid #4e7a2c;
 }
 /* sandbox reads as a tool, not a sixth city to beat */
-.sandbox-card{ border-style:dashed; border-color:var(--line-strong); }
+.sandbox-card{ border-style:dashed; }
 .sandbox-card:hover{ border-color:var(--amber); }
-.sandbox-card .difficulty{ color:var(--amber); }
-.sandbox-tag{ color:var(--amber); background:rgba(240,180,41,.12); }
+.sandbox-card .difficulty{ color:var(--amber-deep); }
+.sandbox-tag{ color:#4a2c00; background:var(--amber); border-color:var(--amber-deep); }
 
 /* ---------- Game layout ------------------------------------------------
    Grid items default to min-width:auto, which lets a wide child (the build
@@ -188,57 +216,82 @@ body{
   height:100%; min-width:0;
 }
 
-/* ---------- Top bar ---------- */
+/* ---------- Top bar ----------
+   The three chrome regions are full-bleed, so they take the wood band only on
+   the edge that faces the map — a floating frame around a docked panel reads
+   as a mistake. */
 #topbar{
   grid-area:top; display:flex; align-items:center; justify-content:space-between;
-  background:var(--panel); border-bottom:1px solid var(--line);
+  background:linear-gradient(180deg,#a97440,#8b5d2e 55%,#6f4622);
+  border-bottom:3px solid var(--wood-dark);
+  box-shadow:inset 0 2px 0 rgba(255,255,255,.22);
   padding:0 18px; min-width:0; gap:16px;
+  color:#fbeaca;
 }
 .tb-left{ display:flex; align-items:baseline; gap:14px; min-width:0; }
 .tb-logo{
   display:flex; align-items:center; gap:7px;
-  font-weight:650; font-size:14px; letter-spacing:-.01em; white-space:nowrap;
+  font-weight:700; font-size:14px; letter-spacing:-.01em; white-space:nowrap;
+  color:#fff3da; text-shadow:2px 2px 0 rgba(48,28,10,.75);
 }
+.tb-logo .bolt{ fill:var(--amber); }
 .tb-city{
-  color:var(--text-3); font-size:12.5px; white-space:nowrap;
+  color:#e2c396; font-size:12.5px; white-space:nowrap;
   overflow:hidden; text-overflow:ellipsis;
-  padding-left:14px; border-left:1px solid var(--line);
+  padding-left:14px; border-left:2px solid rgba(48,28,10,.4);
 }
 .tb-right{ display:flex; align-items:center; gap:8px; flex:none; }
 
 .tb-stat{
   display:flex; flex-direction:column; align-items:flex-start;
-  line-height:1.1; padding:0 14px; border-left:1px solid var(--line);
+  line-height:1.1; padding:0 14px; border-left:2px solid rgba(48,28,10,.4);
 }
 .tb-stat:first-child{ border-left:0; }
-.tb-stat label{ margin-bottom:3px; }
-.tb-stat span{ font-size:17px; font-weight:600; letter-spacing:-.01em; }
+.tb-stat label{ margin-bottom:3px; color:#dcbb8d; }
+.tb-stat span{ font-size:17px; font-weight:700; letter-spacing:-.01em;
+  color:#fff3da; text-shadow:2px 2px 0 rgba(48,28,10,.65); }
 .tb-stat.morale{ flex-direction:row; align-items:center; gap:9px; }
 .tb-stat.morale label{ align-self:center; margin-bottom:0; }
 .tb-stat.morale span{ font-size:14px; min-width:3.2em; }
 
-.tb-speed{ display:flex; gap:3px; margin-left:8px; padding-left:14px; border-left:1px solid var(--line); }
+.tb-speed{ display:flex; gap:4px; margin-left:8px; padding-left:14px; border-left:2px solid rgba(48,28,10,.4); }
+/* Buttons are little carved tiles: light top edge, dark keyline, and they
+   physically sink two pixels when pressed. */
 .spd{
-  background:var(--panel-2); border:2px solid var(--line); color:var(--text-2);
+  background:linear-gradient(180deg,var(--panel),var(--panel-2));
+  border:2px solid var(--wood-dark); color:var(--text-2);
   width:32px; height:28px; border-radius:var(--r-sm); cursor:pointer;
-  font-family:var(--mono); font-size:11px; font-weight:600;
+  font-family:var(--mono); font-size:11px; font-weight:700;
   display:grid; place-items:center; transition:.08s steps(2);
+  box-shadow:inset 0 2px 0 rgba(255,255,255,.5), 2px 2px 0 rgba(48,28,10,.55);
 }
-.spd:active, .pass-btn:active, .big-btn:active{ transform:translate(1px,1px); }
-.spd:hover{ color:var(--text); border-color:var(--line-strong); background:var(--panel-2); }
-.spd.active{ background:var(--amber); color:#1a1300; border-color:var(--amber); }
+.spd:active, .pass-btn:active, .big-btn:active{
+  transform:translate(2px,2px); box-shadow:inset 0 2px 0 rgba(255,255,255,.35);
+}
+.spd:hover{ color:var(--text); background:var(--raised); }
+.spd.active{ background:linear-gradient(180deg,#f5b942,var(--amber)); color:#3b2100; }
 .spd .ico{ width:12px; height:12px; fill:currentColor; }
 
 /* ---------- Sidebar ---------- */
 #sidebar{
-  grid-area:side; background:var(--panel); border-right:1px solid var(--line);
+  grid-area:side;
+  background:linear-gradient(90deg,#7b5228,#6b4622 70%,#5c3b1c);
+  border-right:3px solid var(--wood-dark);
+  box-shadow:inset 2px 0 0 rgba(255,255,255,.14);
   padding:14px; display:flex; flex-direction:column; gap:12px; overflow:auto;
 }
-.side-block{ background:var(--panel-2); border:2px solid var(--line); border-radius:var(--r-md); padding:11px; }
+.side-block{
+  background:var(--panel);
+  border:3px solid var(--wood-lit); border-radius:var(--r-md); padding:11px;
+  box-shadow:0 0 0 2px var(--wood-dark),
+             inset 0 0 0 2px var(--wood-dark),
+             inset 0 3px 0 rgba(255,255,255,.35),
+             3px 3px 0 rgba(0,0,0,.35);
+}
 .side-label{ margin-bottom:9px; }
 #minimap{
   width:100%; height:auto; border-radius:var(--r-sm); display:block;
-  background:var(--bg); border:2px solid var(--line);
+  background:#2a1c10; border:2px solid var(--wood-dark);
   image-rendering:pixelated;
 }
 
@@ -248,27 +301,32 @@ body{
 .m-label{ width:64px; flex:none; }
 /* the target reads as one full-width line — as a label+value pair the value
    ("60% by Yr 15") wrapped onto a second row inside a 64px gutter */
-.metric.target{ display:block; margin-top:10px; padding-top:9px; border-top:1px solid var(--line); }
+.metric.target{ display:block; margin-top:10px; padding-top:9px; border-top:2px solid var(--line); }
 .metric.target .m-label{ width:auto; display:block; margin-bottom:3px; }
 .metric.target .m-val{ display:block; margin-left:0; font-size:12px; color:var(--text-2); }
-.m-val{ font-size:12px; font-weight:600; margin-left:auto; }
+.m-val{ font-size:12px; font-weight:700; margin-left:auto; color:var(--text); }
 
 /* Meters read as discrete cells rather than a continuous bar: a smooth fill is
    the least pixel-art thing an interface can do, and a segmented one is easier
    to read at a glance anyway. The notches are a repeating hard-stop gradient
    masked over the fill, so there is still only one element to animate.
-   The fill COLOUR carries the state — the old version put a red-amber-green
-   gradient INSIDE the fill, so a nearly-empty bar still ended in green and
-   looked healthy. */
-.bar{ flex:1; height:8px; background:rgba(255,255,255,.06);
-  border:1px solid rgba(255,255,255,.09); overflow:hidden; min-width:36px; }
+   The fill COLOUR carries the state — putting a red-amber-green gradient
+   INSIDE the fill means a nearly-empty bar still ends in green and looks
+   healthy, which is the opposite of what it is reporting. */
+.bar{ flex:1; height:10px; background:#c2a271;
+  border:2px solid var(--wood-dark); overflow:hidden; min-width:36px;
+  box-shadow:inset 0 2px 0 rgba(64,39,15,.28); }
 .bar-fill{ height:100%; width:0%; transition:width .25s steps(6); position:relative; }
 .bar-fill::after{
   content:""; position:absolute; inset:0;
   background:repeating-linear-gradient(90deg,
-    transparent 0 3px, rgba(0,0,0,.55) 3px 4px);
+    transparent 0 3px, rgba(0,0,0,.30) 3px 4px);
 }
 .renew-fill{ background:var(--green); }
+/* The live share is the secondary readout — same meter, quieter ink, and no
+   step transition because it genuinely moves every frame as the sun tracks. */
+.renew-live-fill{ background:#9a7c4c; transition:width .1s linear; }
+.metric.live .m-label, .metric.live .m-val{ color:var(--text-3); }
 .morale-fill{ background:var(--green); }
 .battery-fill{ background:var(--blue); }
 
@@ -278,16 +336,17 @@ body{
   border-top:1px solid var(--line);
 }
 .kv:first-of-type{ border-top:0; padding-top:0; }
-.kv b{ color:var(--text); font-weight:600; font-size:12.5px; }
+.kv b{ color:var(--text); font-weight:700; font-size:12.5px; }
 
 .blackout-warn{
-  background:rgba(242,85,90,.13); color:var(--red);
-  border:1px solid rgba(242,85,90,.35);
+  background:#f2c9b8; color:#7d1b0a;
+  border:3px solid var(--red);
+  box-shadow:0 0 0 2px var(--wood-dark), 3px 3px 0 rgba(0,0,0,.35);
   text-align:center; padding:9px; border-radius:var(--r-md);
-  font-weight:600; font-size:11px; letter-spacing:.06em; text-transform:uppercase;
+  font-weight:700; font-size:11px; letter-spacing:.06em; text-transform:uppercase;
   animation:pulse 1.6s ease-in-out infinite;
 }
-@keyframes pulse{ 50%{ opacity:.5; } }
+@keyframes pulse{ 50%{ opacity:.55; } }
 
 /* ---------- Map ---------- */
 #map-wrap{ grid-area:map; position:relative; overflow:hidden; background:#07080a; min-width:0; min-height:0; }
@@ -300,8 +359,10 @@ body{
 
 .place-hint{
   position:absolute; top:14px; left:50%; transform:translateX(-50%);
-  background:var(--panel); border:2px solid var(--line-strong); color:var(--text);
-  padding:7px 14px; border-radius:0; font-size:12px;
+  background:var(--panel); color:var(--text);
+  border:3px solid var(--wood);
+  box-shadow:0 0 0 2px var(--wood-dark), 3px 3px 0 rgba(0,0,0,.4);
+  padding:7px 14px; border-radius:0; font-size:12px; font-weight:600;
   pointer-events:none; z-index:5; white-space:nowrap;
 }
 
@@ -310,70 +371,115 @@ body{
   flex-direction:column; gap:6px; pointer-events:none; z-index:4;
 }
 .log-item{
-  background:var(--panel); border:2px solid var(--line); border-left:4px solid var(--text-3);
+  background:var(--panel); border:3px solid var(--wood);
+  border-left:6px solid var(--wood-lit);
   border-radius:var(--r-sm); padding:9px 11px;
   font-size:11.5px; line-height:1.5; color:var(--text-2);
+  box-shadow:0 0 0 2px var(--wood-dark), 3px 3px 0 rgba(0,0,0,.35);
   animation:slideIn .28s cubic-bezier(.2,.8,.3,1);
 }
 .log-item.good{ border-left-color:var(--green); color:var(--text); }
 .log-item.bad{ border-left-color:var(--red); color:var(--text); }
 .log-item.warn{ border-left-color:var(--amber); color:var(--text); }
 @keyframes slideIn{ from{ transform:translateX(16px); opacity:0; } }
+/* Older entries recede instead of all five shouting equally — at 314px wide,
+   five full-contrast cards were covering a third of the map. */
+.log-item:nth-child(2){ opacity:.8; }
+.log-item:nth-child(3){ opacity:.6; }
+.log-item:nth-child(4){ opacity:.42; }
+.log-item:nth-child(5){ opacity:.26; }
+
+/* ---------- Day/night dial ----------
+   The track is the daylight curve itself, drawn to the same breakpoints
+   getSolarMult() uses: night, dawn ramp, full sun, dusk ramp, night. So the
+   marker's position over the gradient literally shows current solar output. */
+.tb-stat.clock{ min-width:96px; }
+.daynight{
+  position:relative; width:96px; height:10px; margin-top:3px;
+  border:2px solid var(--wood-dark);
+  box-shadow:inset 0 2px 0 rgba(0,0,0,.3);
+  background:linear-gradient(90deg,
+    #14203a 0%, #14203a 5%,
+    #8a5a2e 10%, #f0b429 15%,
+    #8fd0ff 30%, #f0b429 45%,
+    #8a5a2e 50%, #14203a 55%,
+    #14203a 100%);
+}
+.dn-mark{
+  position:absolute; top:-3px; width:4px; height:14px; left:0;
+  background:#fff3da; box-shadow:0 0 0 2px rgba(48,28,10,.9);
+}
 
 /* ---------- Build bar ---------- */
 #buildbar{
-  grid-area:build; background:var(--panel); border-top:1px solid var(--line);
+  grid-area:build;
+  background:linear-gradient(180deg,#7b5228,#6b4622);
+  border-top:3px solid var(--wood-dark);
+  box-shadow:inset 0 2px 0 rgba(255,255,255,.16);
   display:flex; flex-direction:column; min-width:0;
 }
-/* Tabs are an underline rail, not filled pills — quieter, and the active
-   indicator reads instantly without a second background colour. */
-.tabs{ display:flex; gap:0; padding:0 14px; flex:none; border-bottom:1px solid var(--line); }
+/* Tabs are carved wooden folder tabs: the active one is parchment and joins
+   the tray below it, the rest sit back in the wood. */
+.tabs{ display:flex; gap:4px; padding:6px 14px 0; flex:none; }
 .tab{
-  background:transparent; border:0; color:var(--text-3);
-  padding:12px 14px 11px; cursor:pointer;
-  font-family:inherit; font-size:12.5px; font-weight:550; white-space:nowrap;
-  position:relative; transition:color .14s;
+  background:linear-gradient(180deg,#8d5f2f,#744a23);
+  border:2px solid var(--wood-dark); border-bottom:0;
+  color:#e0c096;
+  padding:8px 15px 7px; cursor:pointer;
+  font-family:inherit; font-size:12.5px; font-weight:700; white-space:nowrap;
+  position:relative; transition:.08s steps(2);
+  box-shadow:inset 0 2px 0 rgba(255,255,255,.18);
 }
-.tab:hover{ color:var(--text-2); }
-.tab.active{ color:var(--text); }
-.tab.active::after{
-  content:""; position:absolute; left:14px; right:14px; bottom:-1px;
-  height:3px; background:var(--amber); border-radius:0;
+.tab:hover{ color:#fff3da; background:linear-gradient(180deg,#a06d36,#83562a); }
+.tab.active{
+  background:var(--panel); color:var(--wood-dark);
+  box-shadow:inset 0 3px 0 rgba(255,255,255,.5);
 }
-.tab:focus-visible{ outline:2px solid var(--amber); outline-offset:-3px; border-radius:var(--r-sm); }
+.tab:focus-visible{ outline:3px solid var(--amber); outline-offset:-3px; }
 
-.build-content{ flex:1; display:flex; padding:12px 14px; gap:12px; min-width:0; align-items:stretch; }
+.build-content{
+  flex:1; display:flex; padding:12px 14px; gap:12px; min-width:0; align-items:stretch;
+  background:#5c3b1c; border-top:2px solid var(--wood-dark);
+  box-shadow:inset 0 3px 0 rgba(0,0,0,.28);
+}
 /* only the card strip scrolls sideways; it must be allowed to shrink below its
    content width or it pushes the whole grid out again */
 .build-items{
-  flex:1 1 0; min-width:0; display:flex; gap:8px; overflow-x:auto; overflow-y:auto;
+  flex:1 1 0; min-width:0; display:flex; gap:9px; overflow-x:auto; overflow-y:auto;
   align-items:stretch; padding-bottom:2px; scrollbar-width:thin;
-  scrollbar-color:var(--line-strong) transparent;
+  scrollbar-color:var(--wood-lit) rgba(0,0,0,.25);
 }
-.build-items::-webkit-scrollbar{ height:7px; }
-.build-items::-webkit-scrollbar-thumb{ background:var(--text-3); border:2px solid var(--panel); }
-.build-items::-webkit-scrollbar-track{ background:transparent; }
+.build-items::-webkit-scrollbar{ height:9px; }
+.build-items::-webkit-scrollbar-thumb{ background:var(--wood-lit); border:2px solid var(--wood-dark); }
+.build-items::-webkit-scrollbar-track{ background:rgba(0,0,0,.25); }
 
 .build-card{
-  width:158px; flex:none; background:var(--panel-2);
-  border:2px solid var(--line); border-radius:var(--r-md);
+  width:158px; flex:none; background:var(--panel);
+  border:3px solid var(--wood-lit); border-radius:var(--r-md);
   padding:10px 11px; cursor:pointer; display:flex; flex-direction:column; gap:2px;
   text-align:left; color:inherit; font:inherit;
-  box-shadow:3px 3px 0 rgba(0,0,0,.4);
-  transition:border-color .1s steps(2), background .1s steps(2);
+  box-shadow:0 0 0 2px var(--wood-dark),
+             inset 0 3px 0 rgba(255,255,255,.4),
+             3px 3px 0 rgba(0,0,0,.4);
+  transition:border-color .1s steps(2), background .1s steps(2), transform .1s steps(2);
   position:relative;
 }
-.build-card:hover{ border-color:var(--amber); background:var(--raised); }
-.build-card.selected{ border-color:var(--amber); background:var(--amber-dim); }
-.build-card.disabled{ opacity:.4; }
-.build-card:focus-visible{ outline:2px solid var(--amber); outline-offset:2px; }
+.build-card:hover{ border-color:var(--amber); background:var(--raised); transform:translate(-1px,-1px); }
+.build-card.selected{
+  border-color:var(--amber); background:#f8d98c;
+  box-shadow:0 0 0 2px var(--wood-dark), inset 0 0 0 2px var(--amber),
+             inset 0 3px 0 rgba(255,255,255,.4), 3px 3px 0 rgba(0,0,0,.4);
+}
+.build-card.disabled{ opacity:.45; filter:saturate(.5); }
+.build-card:focus-visible{ outline:3px solid var(--amber); outline-offset:2px; }
 
 .bc-top{ display:flex; align-items:center; gap:7px; margin-bottom:4px; }
-.bc-swatch{ width:3px; height:13px; border-radius:2px; flex:none; }
-.bc-name{ font-size:12.5px; font-weight:600; letter-spacing:-.005em; }
+.bc-swatch{ width:4px; height:13px; border-radius:0; flex:none;
+  box-shadow:0 0 0 1px rgba(64,39,15,.5); }
+.bc-name{ font-size:12.5px; font-weight:700; letter-spacing:-.005em; color:var(--wood-dark); }
 .bc-lock{ margin-left:auto; font-size:9px; letter-spacing:.08em; text-transform:uppercase;
-  color:var(--text-3); border:1px solid var(--line); padding:1px 5px; border-radius:0; }
-.bc-cost{ font-size:14px; color:var(--amber); font-weight:600; margin-bottom:3px; }
+  color:var(--text-3); border:2px solid var(--line-strong); padding:1px 5px; border-radius:0; }
+.bc-cost{ font-size:14px; color:var(--amber-deep); font-weight:700; margin-bottom:3px; }
 .bc-line{ font-size:10.5px; color:var(--text-3); line-height:1.5; }
 .bc-eff{ color:var(--text-2); }
 
@@ -385,74 +491,89 @@ body{
   display:-webkit-box; -webkit-line-clamp:2; line-clamp:2;
   -webkit-box-orient:vertical; overflow:hidden;
 }
-.policy-tag{ margin-left:auto; padding:2px 6px; border-radius:0; font-size:9px; }
-.tag-green{ background:rgba(62,207,142,.13); color:var(--green); }
-.tag-red{ background:rgba(242,85,90,.13); color:var(--red); }
-.tag-yellow{ background:rgba(240,180,41,.13); color:var(--amber); }
+.policy-tag{ margin-left:auto; padding:2px 6px; border-radius:0; font-size:9px;
+  border:2px solid rgba(64,39,15,.4); }
+.tag-green{ background:#b6d894; color:#23470f; }
+.tag-red{ background:#f0bfb2; color:#7d1b0a; }
+.tag-yellow{ background:#f6d792; color:#6b3f00; }
 
 .pass-btn{
-  margin-top:auto; background:var(--panel); color:var(--text);
-  border:2px solid var(--line-strong); border-radius:var(--r-sm);
-  padding:6px; font-family:inherit; font-weight:600; cursor:pointer; font-size:11.5px;
-  box-shadow:2px 2px 0 rgba(0,0,0,.4);
+  margin-top:auto; background:linear-gradient(180deg,var(--panel-2),#d9b877); color:var(--wood-dark);
+  border:2px solid var(--wood-dark); border-radius:var(--r-sm);
+  padding:6px; font-family:inherit; font-weight:700; cursor:pointer; font-size:11.5px;
+  box-shadow:inset 0 2px 0 rgba(255,255,255,.45), 2px 2px 0 rgba(48,28,10,.5);
   transition:.08s steps(2);
 }
-.pass-btn:hover:not(:disabled){ background:var(--amber); color:#1a1300; border-color:var(--amber); }
-.pass-btn:disabled{ color:var(--text-3); border-color:var(--line); cursor:default; }
-.pass-btn.active{ background:rgba(62,207,142,.13); color:var(--green); border-color:rgba(62,207,142,.35); }
-.pass-btn:focus-visible{ outline:2px solid var(--amber); outline-offset:2px; }
+.pass-btn:hover:not(:disabled){ background:linear-gradient(180deg,#f5b942,var(--amber)); color:#3b2100; }
+.pass-btn:disabled{ color:var(--text-3); background:#d8c39a; cursor:default;
+  box-shadow:inset 0 2px 0 rgba(255,255,255,.25); }
+.pass-btn.active{ background:linear-gradient(180deg,#b6d894,#96bf6e); color:#23470f; }
+.pass-btn:focus-visible{ outline:3px solid var(--amber); outline-offset:2px; }
 
 .price-control{
-  width:214px; flex:none; background:var(--panel-2); border:1px solid var(--line);
-  border-radius:var(--r-md); padding:12px; display:flex; flex-direction:column;
-  gap:7px; justify-content:center;
+  width:214px; flex:none; background:var(--panel);
+  border:3px solid var(--wood-lit); border-radius:var(--r-md); padding:12px;
+  display:flex; flex-direction:column; gap:7px; justify-content:center;
+  box-shadow:0 0 0 2px var(--wood-dark),
+             inset 0 3px 0 rgba(255,255,255,.4),
+             3px 3px 0 rgba(0,0,0,.4);
 }
 .price-control label{ font-size:10px; letter-spacing:.09em; text-transform:uppercase;
   color:var(--text-3); font-weight:600; display:flex; justify-content:space-between;
   align-items:baseline; gap:8px; }
 .price-control label span{ white-space:nowrap; }
-.price-control b{ color:var(--amber); font-size:17px; font-weight:600; letter-spacing:-.01em; }
+.price-control b{ color:var(--amber-deep); font-size:17px; font-weight:700; letter-spacing:-.01em; }
 .price-base{ font-size:10.5px; color:var(--text-3); }
 
 /* a slider that matches the rest of the panel rather than the OS default */
-#price-slider{ -webkit-appearance:none; appearance:none; width:100%; height:6px;
-  background:rgba(255,255,255,.10); border:1px solid rgba(255,255,255,.10);
+#price-slider{ -webkit-appearance:none; appearance:none; width:100%; height:8px;
+  background:#c2a271; border:2px solid var(--wood-dark);
+  box-shadow:inset 0 2px 0 rgba(64,39,15,.3);
   border-radius:0; outline:none; cursor:pointer; }
 /* a square handle on a square track — no circles anywhere in the UI */
 #price-slider::-webkit-slider-thumb{
-  -webkit-appearance:none; appearance:none; width:12px; height:16px; border-radius:0;
-  background:var(--amber); border:2px solid #1a1300; cursor:pointer;
+  -webkit-appearance:none; appearance:none; width:14px; height:18px; border-radius:0;
+  background:linear-gradient(180deg,#f5b942,var(--amber));
+  border:2px solid var(--wood-dark); cursor:pointer;
+  box-shadow:inset 0 2px 0 rgba(255,255,255,.5);
 }
 #price-slider::-moz-range-thumb{
-  width:12px; height:16px; border-radius:0; background:var(--amber);
-  border:2px solid #1a1300; cursor:pointer;
+  width:14px; height:18px; border-radius:0;
+  background:linear-gradient(180deg,#f5b942,var(--amber));
+  border:2px solid var(--wood-dark); cursor:pointer;
 }
-#price-slider:focus-visible{ outline:2px solid var(--amber); outline-offset:4px; }
+#price-slider:focus-visible{ outline:3px solid var(--amber); outline-offset:4px; }
 
 /* ---------- End overlay ---------- */
 .overlay{
   display:flex; align-items:center; justify-content:center;
-  background:rgba(6,7,9,.86); z-index:50;
+  background:rgba(24,14,7,.86); z-index:50;
 }
 .end-box{
-  background:var(--panel); border:2px solid var(--line-strong); border-radius:var(--r-lg);
-  box-shadow:6px 6px 0 rgba(0,0,0,.5);
+  background:var(--panel);
+  border:4px solid var(--wood); border-radius:var(--r-lg);
+  box-shadow:0 0 0 3px var(--wood-dark),
+             inset 0 0 0 3px var(--wood-dark),
+             inset 0 4px 0 rgba(255,255,255,.4),
+             8px 8px 0 rgba(0,0,0,.5);
   padding:40px 44px; text-align:center; max-width:520px;
 }
-.end-box h2{ font-size:27px; font-weight:650; letter-spacing:-.02em; margin-bottom:14px; }
+.end-box h2{ font-size:27px; font-weight:700; letter-spacing:-.02em; margin-bottom:14px;
+  color:var(--wood-dark); }
 .end-box h2.win{ color:var(--green); }
 .end-box h2.lose{ color:var(--red); }
 .end-box p{ color:var(--text-2); line-height:1.65; margin-bottom:28px; font-size:14px; }
 .big-btn{
-  background:var(--amber); color:#1a1300; border:2px solid #6b4f0a; border-radius:var(--r-md);
-  padding:11px 24px; font-family:inherit; font-size:13px; font-weight:600; cursor:pointer;
-  box-shadow:4px 4px 0 rgba(0,0,0,.5);
+  background:linear-gradient(180deg,#f5b942,var(--amber)); color:#3b2100;
+  border:3px solid var(--wood-dark); border-radius:var(--r-md);
+  padding:11px 24px; font-family:inherit; font-size:13px; font-weight:700; cursor:pointer;
+  box-shadow:inset 0 3px 0 rgba(255,255,255,.5), 4px 4px 0 rgba(48,28,10,.6);
   transition:filter .08s steps(2);
 }
 .big-btn:hover{ filter:brightness(1.08); }
 
 .spd:focus-visible, .big-btn:focus-visible, .city-card:focus-visible{
-  outline:2px solid var(--amber); outline-offset:2px;
+  outline:3px solid var(--amber); outline-offset:2px;
 }
 
 /* ---------- Responsive ----------
@@ -472,8 +593,9 @@ body{
   .tb-stat{ padding:0 8px; }
   .tb-stat label{ font-size:9px; }
   .tb-stat span{ font-size:14px; }
+  .tb-stat.clock{ display:none; }         /* the dial is the first thing to go */
   .spd{ width:29px; height:26px; }
-  .tab{ padding:11px 10px 10px; font-size:12px; }
+  .tab{ padding:8px 11px 7px; font-size:12px; }
   .build-card{ width:146px; }
   .policy-card{ width:220px; }
   .price-control{ width:176px; }

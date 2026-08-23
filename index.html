@@ -17,7 +17,7 @@
 <!-- Cache-busting version. Browsers hold on to these files hard: without a
      changing query a returning player (or you, mid-edit) silently keeps running
      the previous build. Bump RPB_V on every release. -->
-<link rel="stylesheet" href="style.css?v=4" />
+<link rel="stylesheet" href="style.css?v=6" />
 </head>
 <body>
 
@@ -42,6 +42,14 @@
     </div>
     <div class="tb-right">
       <div class="tb-stat"><label>Year</label><span id="hud-year">1</span></div>
+      <!-- One in-game year IS one day/night cycle, so a single dial reports both:
+           how far through the year you are, and how close the sun is to setting.
+           On a solar-heavy grid the second question is the whole game, and there
+           was previously nothing on screen that answered it. -->
+      <div class="tb-stat clock" title="One year is one day/night cycle. Solar output follows the sun — watch the marker cross into dusk.">
+        <label id="hud-clock-label">Midday</label>
+        <div class="daynight"><div id="hud-clock-mark" class="dn-mark"></div></div>
+      </div>
       <div class="tb-stat"><label>Budget</label><span id="hud-budget">$50M</span></div>
       <div class="tb-stat morale">
         <label>Morale</label>
@@ -67,9 +75,14 @@
     <div class="side-block">
       <div class="side-label">Clean energy</div>
       <div class="metric">
-        <span class="m-label">Renewable</span>
+        <span class="m-label" title="Share of the electricity actually delivered so far this year that came from renewables. This is the number the target is judged on.">This year</span>
         <div class="bar"><div id="hud-renew-fill" class="bar-fill renew-fill"></div></div>
         <span id="hud-renew-num" class="m-val">39%</span>
+      </div>
+      <div class="metric live">
+        <span class="m-label" title="Renewable share of what the grid is generating at this exact moment. Solar is zero at night, so this swings through the day.">Right now</span>
+        <div class="bar"><div id="hud-renew-live-fill" class="bar-fill renew-live-fill"></div></div>
+        <span id="hud-renew-live" class="m-val">39%</span>
       </div>
       <div class="metric target">
         <span class="m-label">Target</span>
@@ -130,8 +143,8 @@
 </div>
 
 <script src="lib/three.min.js"></script>
-<script src="tiles_data.js?v=4"></script>
-<script src="renderer3d.js?v=4"></script>
-<script src="game.js?v=4"></script>
+<script src="tiles_data.js?v=6"></script>
+<script src="renderer3d.js?v=6"></script>
+<script src="game.js?v=6"></script>
 </body>
 </html>

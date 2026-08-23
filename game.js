@@ -8,7 +8,13 @@
 /* ----------------------------- CONSTANTS ------------------------------- */
 const TILE_W = 128, TILE_H = 64;
 const GRID = 40;
-const YEAR_SECONDS = 18;          // one in-game year (one day/night cycle)
+/* One in-game year is one day/night cycle. At 18s a year the campaign was over
+   in four minutes: by the time you had read a plant card and picked a tile the
+   year had turned, and the slower levers the game is actually about — moving the
+   price, passing policy, retiring a fossil plant and watching morale answer —
+   never had room to land. A year is now long enough to make a decision inside,
+   and the 2x/4x buttons are there for players who want to skip ahead. */
+const YEAR_SECONDS = 55;
 
 /* Economy tuning. revenueBase is calibrated in newState() so that, at the city's
    own baseline price and with the grid fully serving demand, year-1 revenue
@@ -1137,7 +1143,7 @@ function yearEnd(){
 
   const sign = net>=0?'+':'−';
   log(`Year ${S.year}: revenue ${fmtMoney(revenue)}, costs ${fmtMoney(costs)} → net ${sign}${fmtMoney(Math.abs(net))}. `
-     +`Renewable ${(S.renewPct*100).toFixed(0)}%.`, net>=0?'good':'bad');
+     +`Renewable ${(share*100).toFixed(0)}% of energy delivered.`, net>=0?'good':'bad');
   if(S.fuelMult>1.15) log(`Fuel prices are running hot (×${S.fuelMult.toFixed(2)}) — fossil plants cost more this year.`, 'warn');
 }
 
@@ -1388,6 +1394,26 @@ function fmtMWh(v){ // v in MWh/yr
 }
 function fmtTons(v){ if(v>=1e6) return (v/1e6).toFixed(1)+'M t'; return (v/1e3).toFixed(0)+'k t'; }
 function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+/* Renewable share of the energy delivered SO FAR THIS YEAR — the running
+   version of the number yearEnd() grades the target against. Early in a year
+   the integrator has barely any energy in it and the ratio is dominated by
+   whatever midnight looked like, so fall back to the live share until enough of
+   the year has accumulated to mean anything. */
+/* Named to the same breakpoints getSolarMult() interpolates between, so the
+   label never disagrees with what the sun is actually doing. */
+function phaseOfDay(t){
+  if(t<0.05) return 'Night';
+  if(t<0.15) return 'Dawn';
+  if(t<0.28) return 'Morning';
+  if(t<0.38) return 'Midday';
+  if(t<0.45) return 'Afternoon';
+  if(t<0.55) return 'Dusk';
+  return 'Night';
+}
+function ytdRenewShare(){
+  if(S.yrHours > 0.04 && S.yrGen > 0) return S.yrRenew/S.yrGen;
+  return S.renewPct;
+}
 
 function updateHUD(){
   document.getElementById('hud-year').textContent=S.year;
@@ -1402,11 +1428,22 @@ function updateHUD(){
   const mf=document.getElementById('hud-morale-fill');
   mf.style.width=mn+'%';
   mf.style.background = mn<25 ? 'var(--red)' : mn<50 ? 'var(--amber)' : 'var(--green)';
-  const rp=Math.round(S.renewPct*100), rTarget=Math.round(S.city.target*100);
+  /* Two renewable readouts, because they answer different questions and
+     conflating them was actively misleading. The TARGET is defined against the
+     energy actually delivered across a whole year, so that year-to-date share is
+     the primary meter and the one coloured against the target. The live
+     instantaneous share is what the sky and the plants on the map are doing
+     right now — it swings to near zero every night on a solar-heavy grid, which
+     is the lesson, but it is not what you are graded on. */
+  const rTarget=Math.round(S.city.target*100);
+  const rp=Math.round(ytdRenewShare()*100);
   document.getElementById('hud-renew-num').textContent=rp+'%';
   const rf=document.getElementById('hud-renew-fill');
   rf.style.width=rp+'%';
   rf.style.background = rp>=rTarget ? 'var(--green)' : rp>=rTarget*0.6 ? 'var(--amber)' : 'var(--text-3)';
+  const lv=Math.round(S.renewPct*100);
+  document.getElementById('hud-renew-live').textContent=lv+'%';
+  document.getElementById('hud-renew-live-fill').style.width=lv+'%';
   // show progress toward the hold requirement, not just the raw target
   const tgt=document.getElementById('hud-target');
   tgt.textContent = S.targetHeldYears>0
@@ -1420,6 +1457,10 @@ function updateHUD(){
   me.textContent=(margin>=0?'+':'−')+fmtMWh(Math.abs(margin));
   me.style.color = margin>=0?'var(--green)':'var(--red)';
   document.getElementById('hud-co2').textContent=fmtTons(S.co2);
+  // day/night dial: position in the year IS position in the day
+  { const t=(S.time/YEAR_SECONDS)%1;
+    document.getElementById('hud-clock-mark').style.left=(t*100).toFixed(1)+'%';
+    document.getElementById('hud-clock-label').textContent = phaseOfDay(t); }
   // battery state-of-charge meter (only when storage is built)
   const bwrap=document.getElementById('hud-battery-wrap');
   if(S.batteryStore>0){
