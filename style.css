@@ -492,6 +492,27 @@ body{
    20px step is spent on the name only and everything under it runs dense. The
    tag moved out of the title row: a two-line name used to squeeze it to
    nothing, and a three-line one pushed the Pass button out of a fixed bar. */
+/* The two figures a player is really choosing between. The rate rides on the
+   price line rather than taking a line of its own, because the whole point is
+   that they are read together. */
+/* Why morale is moving, next to the bar. Tiny, and only present when there is
+   something to say, so the top bar does not grow a permanent extra column. */
+#hud-morale-why{ font-size:10px; font-style:normal; margin-left:6px; }
+#hud-morale-why.bad{ color:var(--red); }
+#hud-morale-why.good{ color:var(--green); }
+#hud-morale-num.bad{ color:var(--red); }
+
+.bc-rate{ font-size:10px; color:var(--text-2); }
+/* Output shape is the deciding fact about a plant, so it gets a colour of its
+   own rather than being a fourth grey line: warm for sun-bound, cool for
+   night-weighted, green for firm. */
+.bc-shape{ font-size:10px; margin-top:2px; }
+.bc-shape.sh-sun{ color:#8a5a12; }
+.bc-shape.sh-night{ color:#2c5a86; }
+.bc-shape.sh-firm{ color:#2f6b35; }
+.bc-shape.sh-store{ color:#6d4a26; }
+.build-card .bc-desc{ margin-top:3px; }
+
 .policy-card{ width:250px; flex:none; }
 .policy-card .bc-name{
   line-height:1.2; margin-bottom:5px;

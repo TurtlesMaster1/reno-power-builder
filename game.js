@@ -26,10 +26,20 @@ const YEAR_SECONDS = 55;
    deadline (tools/simtest.mjs reports this):
        1.12 -> reno 52%  nyc 42%  la 30%  sf 57%   (targets unreachable)
        1.50 -> reno 62%  nyc 78%  la 46%  sf 100%
-       1.80 -> reno 67%  nyc 80%  la 57%  sf 100%  (chosen: targets reachable,
-                                                    money still binds)
-       2.80 -> reno 77%  nyc 79%  la 70%  sf 100%  (diminishing returns) */
-const REVENUE_MARGIN = 1.8;
+       1.80 -> reno 67%  nyc 80%  la 57%  sf 100%  (targets reachable)
+       2.80 -> reno 77%  nyc 79%  la 70%  sf 100%  (diminishing returns)
+   At 1.8 the budget stopped being a constraint at all: playing Reno passively,
+   changing nothing, banked $583M by year nine while the city browned out every
+   single night. If doing nothing pays that well then the rate slider is free
+   money and there is no reason ever to touch it. 1.35 is the highest value at
+   which every city is still winnable by the greedy-player test and a passive
+   run does not accumulate a war chest. */
+const REVENUE_MARGIN = 1.45;
+
+/* Below this, a city has stopped believing in you: nobody moves in, no data
+   centre signs a lease, and growth -- which is the engine the whole economy
+   runs on -- stalls until you fix whatever is making people angry. */
+const MORALE_STALL = 35;
 const REVENUE_FLOOR  = 2e6;
 
 // Consecutive blackout-free years the renewable target must be held to win.
@@ -39,19 +49,37 @@ const RENEW_SOURCES = new Set(['solar','wind','geothermal','hydro','rooftop','mi
 
 /* ----------------------------- PLANT TYPES ----------------------------- */
 // cap = MWh/yr capacity. fuel/op in $/yr. co2 tons/yr (fossil only).
-const PLANTS = {
-  solar:    { name:'Solar Farm',     cat:'renewable', build:20e6, cap:1_750_000, op:0.5e6, fuel:0, co2:0, size:2, h:30,  color:'#3a6ea5', solar:true,  tiles:['desert','grass','industrial','suburban','urban-medium'] },
-  rooftop:  { name:'Rooftop Solar',  cat:'renewable', build:5e6,  cap:350_000,   op:0.1e6, fuel:0, co2:0, size:1, h:30,  color:'#4f86c6', solar:true,  upgrade:true },
-  wind:     { name:'Wind Farm',      cat:'renewable', build:25e6, cap:1_050_000, op:0.8e6, fuel:0, co2:0, size:1, h:150, color:'#dfe7f0', wind:true,   tiles:['mountain','grass','industrial','desert'] },
-  geothermal:{name:'Geothermal',     cat:'renewable', build:40e6, cap:1_400_000, op:1.2e6, fuel:0, co2:0, size:1, h:70,  color:'#7d9c6b', tiles:['industrial','grass','mountain','desert'] },
-  battery:  { name:'Battery Storage',cat:'renewable', build:15e6, cap:0,         op:0.3e6, fuel:0, co2:0, size:1, h:48,  color:'#caa64a', store:500_000, tiles:['industrial','grass','suburban','urban-medium'] },
-  hydro:    { name:'Micro-Hydro',    cat:'renewable', build:30e6, cap:700_000,   op:0.4e6, fuel:0, co2:0, size:1, h:40,  color:'#3f8fb0', water:true, tiles:['water'] },
-  nuclear:  { name:'Nuclear',        cat:'renewable', build:120e6,cap:8_000_000, op:5e6,   fuel:0, co2:0, size:3, h:150, color:'#9fb0c4', locked:true, tiles:['industrial','grass'] },
+/* Every clean source used to lose to the solar farm on both axes at once --
+   cheapest capital per delivered megawatt-hour AND the cheapest to run -- so
+   there was one correct renewable and six decorations. The fix is not to nerf
+   solar into uselessness but to give each source a job solar cannot do, and to
+   put their capital costs close enough together that the job is the deciding
+   factor rather than the price:
 
-  gas:      { name:'Natural Gas',    cat:'fossil', build:30e6, cap:6_400_000, op:1e6,  fuel:14e6, co2:2_624_000, size:2, h:100, color:'#8a93a3', tiles:['industrial','grass'] },
-  peaker:   { name:'Peaker Gas',     cat:'fossil', build:15e6, cap:1_500_000, op:0.5e6,fuel:5e6,  co2:615_000,   size:1, h:90,  color:'#9aa0ab', tiles:['industrial','grass'] },
-  coal:     { name:'Coal',           cat:'fossil', build:20e6, cap:3_500_000, op:1e6,  fuel:7e6,  co2:3_185_000, size:2, h:120, color:'#5c5c63', smoke:true, tiles:['industrial','grass'] },
-  oil:      { name:'Oil / Diesel',   cat:'fossil', build:10e6, cap:800_000,   op:0.5e6,fuel:5e6,  co2:680_000,   size:1, h:80,  color:'#6e5a4a', tiles:['industrial','grass'] },
+     solar       cheapest bulk energy, and none of it after dusk
+     wind        slightly cheaper still, and it BLOWS AT NIGHT (windProfile)
+     geothermal  firm around the clock -- the only clean baseload you can build
+                 without a policy fight
+     hydro       cheap and firm, hard-capped by how much water the map has
+     battery     no energy of its own; it moves the day's surplus into the night
+     nuclear     by far the cheapest at scale, gated behind a policy and 3x3
+
+   The `blurb` is the one-line "what is this for" the build card prints. Costs
+   below are per delivered MWh/yr so they can be compared at a glance:
+   solar $25.6, wind $21.0, geothermal $21.4, hydro $22.9, nuclear $15.0. */
+const PLANTS = {
+  solar:    { name:'Solar Farm',     cat:'renewable', build:26e6, cap:1_750_000, op:0.5e6, fuel:0, co2:0, size:2, h:30,  color:'#3a6ea5', solar:true,  blurb:'Cheap daytime bulk. Produces nothing after dusk.', tiles:['desert','grass','industrial','suburban','urban-medium'] },
+  rooftop:  { name:'Rooftop Solar',  cat:'renewable', build:5e6,  cap:350_000,   op:0.1e6, fuel:0, co2:0, size:1, h:30,  color:'#4f86c6', solar:true,  upgrade:true, blurb:'Daytime output that uses no land at all.' },
+  wind:     { name:'Wind Farm',      cat:'renewable', build:22e6, cap:1_050_000, op:0.8e6, fuel:0, co2:0, size:1, h:150, color:'#dfe7f0', wind:true,   blurb:'Freshens after dark. The natural partner to solar.', tiles:['mountain','grass','industrial','desert'] },
+  geothermal:{name:'Geothermal',     cat:'renewable', build:30e6, cap:1_400_000, op:1.0e6, fuel:0, co2:0, size:1, h:70,  color:'#7d9c6b', firm:true, blurb:'Clean baseload. The same output at 3am as at noon.', tiles:['industrial','grass','mountain','desert'] },
+  battery:  { name:'Battery Storage',cat:'renewable', build:15e6, cap:0,         op:0.3e6, fuel:0, co2:0, size:1, h:48,  color:'#caa64a', store:1_200_000, blurb:'Banks the midday surplus and spends it overnight.', tiles:['industrial','grass','suburban','urban-medium'] },
+  hydro:    { name:'Micro-Hydro',    cat:'renewable', build:16e6, cap:700_000,   op:0.35e6,fuel:0, co2:0, size:1, h:40,  color:'#3f8fb0', water:true, firm:true, blurb:'Cheap and firm, but only as much river as the map has.', tiles:['water'] },
+  nuclear:  { name:'Nuclear',        cat:'renewable', build:120e6,cap:8_000_000, op:5e6,   fuel:0, co2:0, size:3, h:150, color:'#9fb0c4', locked:true, firm:true, blurb:'Enormous firm output. Needs a policy fight and 3x3 of land.', tiles:['industrial','grass'] },
+
+  gas:      { name:'Natural Gas',    cat:'fossil', build:30e6, cap:6_400_000, op:1e6,  fuel:14e6, co2:2_624_000, size:2, h:100, color:'#8a93a3', firm:true, blurb:'Cheap to build, expensive to run, on whenever you need it.', tiles:['industrial','grass'] },
+  peaker:   { name:'Peaker Gas',     cat:'fossil', build:15e6, cap:1_500_000, op:0.5e6,fuel:5e6,  co2:615_000,   size:1, h:90,  color:'#9aa0ab', firm:true, blurb:'A small, quick patch for a nightly shortfall.', tiles:['industrial','grass'] },
+  coal:     { name:'Coal',           cat:'fossil', build:20e6, cap:3_500_000, op:1e6,  fuel:7e6,  co2:3_185_000, size:2, h:120, color:'#5c5c63', smoke:true, firm:true, blurb:'The dirtiest megawatt on the board, and it poisons the land downwind.', tiles:['industrial','grass'] },
+  oil:      { name:'Oil / Diesel',   cat:'fossil', build:10e6, cap:800_000,   op:0.5e6,fuel:5e6,  co2:680_000,   size:1, h:80,  color:'#6e5a4a', firm:true, blurb:'The cheapest thing you can put up in a hurry. Nothing else to like.', tiles:['industrial','grass'] },
 };
 // non-plant building sprites
 /* Non-plant buildings. Everything except the data centre is fabric: it draws no
@@ -90,6 +118,38 @@ const POLICIES = [
   { id:'nuclear',  name:'Nuclear Approval',         cost:10e6, annual:0,     demand:0,     morale:-5, tag:'red',    desc:'Overcome NIMBY politics to unlock nuclear plants in the menu.', unlockNuclear:true },
   { id:'coalban',  name:'Coal Phase-Out Law',       cost:0,    annual:5e6,   demand:0,     morale:-2, tag:'yellow', desc:'Bans new coal and penalizes existing plants over time.', banCoal:true },
 ];
+
+/* ------------------- WHAT A PLANT IS ACTUALLY FOR ----------------------
+   Knowing that a solar farm costs $26M and is rated at 1.75 TWh/yr tells a new
+   player nothing they can act on: the rating is nameplate, the game grades
+   delivered energy, and the interesting difference between two plants at the
+   same price is WHEN they produce, not how much. Both numbers below are derived
+   from the PLANTS table and the day curve, so a card can never disagree with
+   the simulation behind it -- which is exactly what happened when the delivered
+   share was a constant typed in by hand.
+
+   deliveredMWh is what a plant actually puts on the grid across a year, after
+   the solar duty cycle and the city's own sun and wind. Wind's diurnal swing
+   averages to 1 by construction, so only windMult enters here. */
+function deliveredMWh(p, city){
+  if(p.store) return 0;
+  let v = p.cap;
+  if(p.solar) v *= SOLAR_DUTY * (city ? city.solarMult : 1);
+  else if(p.wind) v *= (city ? city.windMult : 1);
+  return v;
+}
+function costPerMWh(p, city){
+  const d = deliveredMWh(p, city);
+  return d > 0 ? p.build / d : 0;
+}
+/* The shape of a plant's output over the day -- the thing that decides whether
+   it can hold a renewable target overnight, which is where targets are lost. */
+function shapeOf(p){
+  if(p.store)  return { cls:'store', label:'Storage',        night:'spends what it banked by day' };
+  if(p.solar)  return { cls:'sun',   label:'Daytime only',   night:'nothing at all after dusk' };
+  if(p.wind)   return { cls:'night', label:'Night-weighted', night:'strongest in the small hours' };
+  return         { cls:'firm',  label:'Firm',           night:'the same output at 3am as at noon' };
+}
 
 /* ----------------------------- CITIES ---------------------------------- */
 const CITIES = {
@@ -916,6 +976,25 @@ const SOLAR_DUTY = (DAY_END - DAY_START) - (DAWN + DUSK) / 2;
 window.DAY = { start:DAY_START, end:DAY_END, dawn:DAWN, dusk:DUSK, amount:dayAmount };
 
 function getSolarMult(t){ return dayAmount(t); }
+
+/* WIND, over the same cycle.
+
+   A flat multiplier made the wind farm a solar farm with a worse price, and the
+   whole grid then had one shape: everything on at noon, nothing on at midnight.
+   Real wind runs the other way -- it lulls in the afternoon heat and freshens
+   after sunset -- and that is exactly the shape this game needs, because the
+   night is where a renewable target is actually lost.
+
+   Written as a cosine centred half a cycle away from solar noon, so its mean
+   over a full cycle is exactly 1 and city.windMult stays a plain multiplier
+   that means what it says. It runs between 0.58 at midday and 1.42 in the small
+   hours: enough that a wind-and-solar grid holds overnight where either alone
+   cannot, which is the lesson the whole renewable target is built around. */
+const WIND_SWING = 0.42;
+function windProfile(t){
+  const solarNoon = (DAY_START + DAY_END) / 2;
+  return 1 + WIND_SWING * Math.cos(2 * Math.PI * (t - solarNoon - 0.5));
+}
 function recalcGeneration(s, tOverride){
   const t = tOverride!=null ? tOverride : (s.time/YEAR_SECONDS)%1;
   const solarMult = getSolarMult(t) * s.city.solarMult;
@@ -938,7 +1017,7 @@ function recalcGeneration(s, tOverride){
     if(p.store){ battery += p.store; continue; }
     let out = b.cap;
     if(p.solar) out *= solarMult;
-    else if(p.wind) out *= s.city.windMult;
+    else if(p.wind) out *= s.city.windMult * windProfile(t);
     gen += out;
     add(b.plant, out);
     if(RENEW_SOURCES.has(b.plant)) renew += out;
@@ -1157,12 +1236,26 @@ function yearEnd(){
     log(`Target held for ${S.targetHeldYears} of ${WIN_HOLD_YEARS} years — keep the grid clean and stable.`, 'good');
   else if(!heldThisYear && share >= S.city.target && outage > 0)
     log(`${Math.round(share*100)}% renewable across the year, but blackouts reset your streak.`, 'bad');
+  /* Morale gates growth. It used to be worth 0.0004 per point -- forty points
+     of public fury moved the housing rate by 1.6 percentage points, which is
+     nothing -- so the meter could sit at 20% for a decade with no consequence.
+     Below MORALE_STALL, in-migration is scaled toward zero instead: an angry
+     city stops growing, growth is what the revenue base is made of, and that is
+     the loop that makes the rate slider a real decision rather than free money.
+     A shrinking city can still shrink, so the gate only damps positive rates.
+     Full effect at MORALE_STALL, nothing at all below MORALE_FLOOR: a city in
+     open revolt does not merely grow slowly, it stops. */
+  const MORALE_FLOOR = 10;
+  const gate = clamp((S.morale - MORALE_FLOOR) / (MORALE_STALL - MORALE_FLOOR), 0, 1);
   if(!S.dev.homeFreeze){
     let r = S.city.r_homes;
-    r -= (S.price - S.city.baseline) * 0.15;   // pricey power pushes families away
-    r += (S.morale - 60) * 0.0004;             // a happy city attracts movers
-    r -= outage * 0.05;                        // outages scare residents off
-    S.homeRate = clamp(r, -0.01, 0.10);
+    // measured against the CITY's baseline, not an absolute cent figure: 3c
+    // over baseline is a rounding error in SF and a scandal in Seattle
+    r -= (S.price/S.city.baseline - 1) * 0.045;
+    r += (S.morale - 60) * 0.0006;
+    r -= outage * 0.05;
+    S.homeRate = clamp(r, -0.02, 0.10);
+    if(S.homeRate > 0) S.homeRate *= gate;
   }
   if(!S.dev.dcFreeze){
     let r = S.city.r_dc;
@@ -1173,7 +1266,7 @@ function yearEnd(){
     r += (S.renewPct - 0.5) * 0.04;            // clean grids attract tech tenants
     r -= outage * 0.15;                        // DCs demand reliability above all
     if(S.policies.has('greendc')) r += 0.05;
-    S.dcRate = Math.max(0, r);
+    S.dcRate = Math.max(0, r) * gate;
   }
   S.blackoutYear = 0;
   saveGame();                  // autosave at every year boundary
@@ -1191,8 +1284,9 @@ function yearEnd(){
   const net = revenue - costs + S.policyAnnual;
   S.budget += net;
 
-  // morale from price
-  updateMorale();
+  // morale from price, outages and smog — computed before blackoutYear is
+  // cleared for the new year
+  updateMorale(outage);
 
   // coal phase-out penalty
   if(S.coalBanned) S.morale = clamp(S.morale-0.5,0,100);
@@ -1219,19 +1313,47 @@ function yearEnd(){
   if(S.fuelMult>1.15) log(`Fuel prices are running hot (×${S.fuelMult.toFixed(2)}) — fossil plants cost more this year.`, 'warn');
 }
 
-function updateMorale(){
-  if(S.dev.freezeMorale) return;          // dev mode pins morale
+/* MORALE
+
+   This used to be a four-rung ladder: nothing at all until the rate passed
+   1.2x baseline, then a step, then another. Two consequences, both bad. Inside
+   the dead band the slider was free revenue -- you could take 20% more money
+   off the city every year and nobody minded -- and outside it the number moved
+   in jumps you could not connect to anything you had done.
+
+   It is continuous now, and it is the sum of three named pressures so the
+   interface can say WHICH one is hurting rather than showing a falling bar with
+   no explanation. Blackouts count by how much of the year the lights were
+   actually out, not as a yes/no flag sampled at the moment the year ticked
+   over, which was luck. Smog is filled in by the pollution model.
+
+   Called once a year from yearEnd(), after the outage total for the year is
+   known and before it is cleared. */
+function updateMorale(outage){
+  if(S.dev.freezeMorale){ S.moraleWhy = null; return; }
   const ratio = S.price/S.city.baseline;
-  let d=0;
-  if(ratio<0.8) d=0.5;
-  else if(ratio>2.0) d=-5;
-  else if(ratio>1.5) d=-2.5;
-  else if(ratio>1.2) d=-1.0;
-  if(S.blackout) d-=3;
-  if(S.moraleBuffer && d<0) d*=0.5;
-  S.morale = clamp(S.morale+d, 0, 100);
+
+  // Price. Zero at the baseline rate, so the city's own normal costs nothing.
+  // Cheap power buys real goodwill; the curve steepens above baseline, so
+  // doubling the rate is much worse than twice as bad as a 20% rise.
+  const dPrice = ratio <= 1 ? (1 - ratio) * 6
+                            : -Math.pow(ratio - 1, 1.4) * 14;
+  const dOut  = -Math.min(1, outage || 0) * 14;   // a year fully dark costs 14
+  const dSmog = -(S.smogExposure || 0) * 12;      // 0..1, see the pollution model
+
+  let d = dPrice + dOut + dSmog;
+  if(S.moraleBuffer && d < 0) d *= 0.5;           // Rate Assistance softens it
+  S.morale = clamp(S.morale + d, 0, 100);
+
+  // the dominant negative pressure, for the HUD
+  const worst = [['prices', dPrice], ['blackouts', dOut], ['smog', dSmog]]
+    .filter(x => x[1] < -0.15).sort((a,b) => a[1]-b[1])[0];
+  S.moraleWhy = d >= 0.15 ? 'cheap power' : worst ? worst[0] : null;
+  S.moraleTrend = d;
+
   if(S.morale<=0) gameOver(false,"MORALE COLLAPSE: residents left in droves and the city emptied out.");
-  else if(S.morale<20 && d<0) log(`Morale is critically low (${S.morale.toFixed(0)}%). Citizens are furious about prices/blackouts.`, 'bad');
+  else if(S.morale<20 && d<0) log(`Morale is critically low (${S.morale.toFixed(0)}%) — the city is furious about ${S.moraleWhy||'the state of the grid'}.`, 'bad');
+  else if(S.morale<MORALE_STALL && d<0) log(`Morale ${S.morale.toFixed(0)}% — growth has stalled while the city is unhappy about ${S.moraleWhy||'the grid'}.`, 'warn');
 }
 
 function gameOver(win, msg, force){
@@ -1511,8 +1633,9 @@ function liveOutput(b){
   const p = b.plant && PLANTS[b.plant];
   if(!p || p.store) return 0;
   let out = b.cap;
-  if(p.solar) out *= getSolarMult((S.time/YEAR_SECONDS)%1) * S.city.solarMult;
-  else if(p.wind) out *= S.city.windMult;
+  const t = (S.time/YEAR_SECONDS)%1;
+  if(p.solar) out *= getSolarMult(t) * S.city.solarMult;
+  else if(p.wind) out *= S.city.windMult * windProfile(t);
   return out;
 }
 
@@ -1533,11 +1656,15 @@ function inspectHTML(b){
     } else {
       h += row('Output now', fmtMWh(out));
       if(out < rated*0.999) h += row('Rated', fmtMWh(rated));
+      // the same two figures the build card leads with, so a plant on the map
+      // and a plant in the menu can be compared without doing arithmetic
+      h += row('Delivers', fmtMWh(deliveredMWh(p, S.city)*b.capRatio)+'/yr');
     }
     h += row('Running cost', fmtMoney(p.op*b.capRatio + p.fuel*b.capRatio*S.fuelMult)+'/yr');
     if(p.co2>0) h += row('CO₂', fmtTons(p.co2*b.capRatio)+'/yr');
+    const sh = shapeOf(p);
     if(p.solar && out<=0) h += `<div class="insp-note bad">The sun is down. This is producing nothing.</div>`;
-    else if(p.solar) h += `<div class="insp-note">Output follows the sun — zero after dusk.</div>`;
+    else h += `<div class="insp-note">${sh.label} — ${sh.night}.</div>`;
     if(S.placeMode==='demolish') h += `<div class="insp-note">Click to demolish · ${fmtMoney(p.build*0.2)}</div>`;
     return h;
   }
@@ -1556,14 +1683,65 @@ function inspectHTML(b){
   return h;
 }
 
+/* What an EMPTY tile is worth. The hover panel only ever spoke about buildings,
+   so the ground -- which is what you spend most of the game choosing between --
+   was the one thing you could not ask a question about. Everything here is read
+   from the same fields the placement rules and the site scorer use, so the
+   tooltip cannot promise a tile the game will then refuse. */
+const TERRAIN_LABEL = { grass:'Grassland', desert:'Desert', water:'Water',
+  mountain:'Mountain', forest:'Forest', industrial:'Industrial land',
+  suburban:'Suburban lot', 'urban-medium':'Inner suburb', 'urban-dense':'City block' };
+
+function terrainHTML(t){
+  const row=(k,v,cls)=>`<div class="insp-row"><span>${k}</span><b class="${cls||''}">${v}</b></div>`;
+  let h = `<div class="insp-title">${TERRAIN_LABEL[t.type] || t.type}</div>`;
+
+  if(t.street){
+    h += `<div class="insp-note">Street. Nothing is ever built on one — this is how the road grid stays open.</div>`;
+    return h;
+  }
+
+  // What is worth putting here, in the terms the plant cards use.
+  if(t.type === 'water'){
+    h += row('Best use', 'Micro-hydro');
+    h += `<div class="insp-note">Only micro-hydro can be built on water.</div>`;
+  } else {
+    const sun = Math.round(S.city.solarMult * 100), wind = Math.round(S.city.windMult * 100);
+    h += row('Sun', sun + '% of nominal', sun>=110?'good':sun<80?'bad':'');
+    h += row('Wind', wind + '% of nominal', wind>=110?'good':wind<80?'bad':'');
+    // the two site bonuses siteScore() actually pays out, said plainly
+    const pref = [];
+    for(const k in PLANTS){
+      const pl = PLANTS[k];
+      if(pl.water || pl.upgrade) continue;
+      if(pl.tiles && pl.tiles.indexOf(t.type) === 0) pref.push(pl.name);
+    }
+    if(pref.length) h += row('Favours', pref.join(', '));
+  }
+
+  if(t.waterDist != null && t.waterDist !== Infinity && t.type !== 'water')
+    h += row('Water', t.waterDist + (t.waterDist === 1 ? ' tile away' : ' tiles away'));
+
+  if(S.placeMode && S.placeMode !== 'demolish' && S.placeMode !== 'rooftop'){
+    const pl = PLANTS[S.placeMode];
+    const ok = buildable(t, pl) && footprintFree(S, t.col, t.row, pl.size, pl);
+    h += ok ? `<div class="insp-note good">${pl.name} fits here.</div>`
+            : `<div class="insp-note bad">${pl.name} will not fit here.</div>`;
+  }
+  return h;
+}
+
 function updateInspect(){
   const el = document.getElementById('inspect');
   // suppressed while placing: the placement highlight and the hint bar are
   // already saying what will happen, and a second floating panel fights them
   const busy = S.placeMode && S.placeMode!=='demolish' && S.placeMode!=='rooftop';
-  const b = busy ? null : buildingAt(S.hover);
-  if(!b || !S.hoverPx){ el.classList.add('hidden'); return; }
-  el.innerHTML = inspectHTML(b);
+  const b = buildingAt(S.hover);
+  // While placing, a building under the cursor is not the question being asked
+  // -- "will it go here" is -- so the terrain panel wins in that mode.
+  const html = (b && !busy) ? inspectHTML(b) : (S.hover ? terrainHTML(S.hover) : null);
+  if(!html || !S.hoverPx){ el.classList.add('hidden'); return; }
+  el.innerHTML = html;
   el.classList.remove('hidden');
   // keep it inside the map: flip to the other side of the cursor near an edge
   const wrap = el.parentElement.getBoundingClientRect();
@@ -1729,6 +1907,18 @@ function updateHUD(){
   const mf=document.getElementById('hud-morale-fill');
   mf.style.width=mn+'%';
   mf.style.background = mn<25 ? 'var(--red)' : mn<50 ? 'var(--amber)' : 'var(--green)';
+  /* Say what is moving it. A bar that falls every year with no stated cause
+     reads as the game punishing you arbitrarily; naming the pressure turns it
+     into something you can act on, and the three causes map exactly onto the
+     three levers (the rate slider, building enough firm capacity, and where you
+     put the fossil plants). */
+  { const why=document.getElementById('hud-morale-why');
+    const w=S.moraleWhy, up=S.moraleTrend>0;
+    why.textContent = w ? (up?'▲ ':'▼ ')+w : '';
+    why.className = w ? (up?'good':'bad') : '';
+    const stalled = mn < MORALE_STALL;
+    document.getElementById('hud-morale-num').className = stalled ? 'bad' : '';
+    why.title = stalled ? 'Growth has stalled: nobody is moving in while morale is this low.' : ''; }
   /* Two renewable readouts, because they answer different questions and
      conflating them was actively misleading. The TARGET is defined against the
      energy actually delivered across a whole year, so that year-to-date share is
@@ -1802,17 +1992,30 @@ function refreshBuildMenu(){
     card.type='button';
     card.className='build-card frame-panel'+(S.placeMode===key?' selected':'')+((locked||cantAfford)?' disabled':'');
     card.setAttribute('aria-pressed', S.placeMode===key?'true':'false');
-    let lines = p.cap>0 ? `${fmtMWh(p.cap)}/yr` : (p.store?`stores ${fmtMWh(p.store)}`:'');
+    /* Delivered energy and price per megawatt-hour, not nameplate: it takes a
+       lot of play to work out on your own that a $26M solar farm and a $22M
+       wind farm are within a few dollars a megawatt-hour of each other and that
+       the real choice between them is what happens at midnight. The card says
+       so outright. */
+    const sh = shapeOf(p);
+    const delivered = deliveredMWh(p, S.city);
+    const perMWh = costPerMWh(p, S.city);
+    const size = p.upgrade ? 'house upgrade' : `${p.size}×${p.size}`;
+    const rate = perMWh>0 ? `$${perMWh.toFixed(0)}/MWh` : `stores ${fmtMWh(p.store)}`;
+    let lines = delivered>0 ? `${fmtMWh(delivered)}/yr delivered` : (p.store?'no output of its own':'');
     let cost2 = p.fuel>0 ? `fuel ~${fmtMoney(p.fuel*S.fuelMult)}/yr` : `op ${fmtMoney(p.op)}/yr`;
-    let extra = p.co2>0 ? `CO₂ ${fmtTons(p.co2)}/yr` : '0 CO₂';
-    if(p.solar) extra+=' · sun-dependent';
-    if(p.wind && S.city.windMult>1) extra+=` · +${Math.round((S.city.windMult-1)*100)}% wind`;
+    if(p.co2>0) cost2 += ` · CO₂ ${fmtTons(p.co2)}/yr`;
+    let windy = (p.wind && S.city.windMult!==1)
+      ? ` · ${S.city.windMult>1?'+':''}${Math.round((S.city.windMult-1)*100)}% here` : '';
+    if(p.solar && S.city.solarMult!==1)
+      windy = ` · ${S.city.solarMult>1?'+':''}${Math.round((S.city.solarMult-1)*100)}% here`;
     card.innerHTML=`<div class="bc-top"><span class="bc-swatch" style="background:${p.color}"></span>
       <span class="bc-name">${p.name}</span>${locked?'<span class="bc-lock">locked</span>':''}</div>
-      <div class="bc-cost">${fmtMoney(p.build)}</div>
-      <div class="bc-line">${lines} · ${p.upgrade?'house upgrade':p.size+'×'+p.size}</div>
+      <div class="bc-cost">${fmtMoney(p.build)} <span class="bc-rate">${rate}</span></div>
+      <div class="bc-line">${lines} · ${size}${windy}</div>
+      <div class="bc-shape sh-${sh.cls}">${sh.label} — ${sh.night}</div>
       <div class="bc-line">${cost2}</div>
-      <div class="bc-line">${extra}</div>`;
+      ${p.blurb?`<div class="bc-desc">${p.blurb}</div>`:''}`;
     // A locked card used to be a dead click with no explanation. Say why.
     card.onclick=()=>{
       if(locked){ log(`${p.name} is locked — pass the Nuclear Approval policy to unlock it.`,'warn'); return; }

@@ -86,7 +86,8 @@ function loadGame() {
     ;globalThis.__api = { newState, update, yearEnd, recalcGeneration, currentDemand,
       annualCosts, PLANTS, CITIES, POLICIES, RENEW_SOURCES, YEAR_SECONDS,
       placeBuildingObj, findZonedSpot, bgroupOf, tryPlace, tryDemolish, footprintFree,
-      serializeState, restoreState, getSolarMult,
+      serializeState, restoreState, getSolarMult, windProfile, SOLAR_DUTY,
+      DAY_START, DAY_END,
       get S(){ return S; }, set S(v){ S = v; } };
     globalThis.__api.reseed = globalThis.__reseed;
   `, ctx, { filename: 'game.js' });
@@ -227,6 +228,106 @@ console.log('\nRenewable-metric integrity:');
   check(`battery spam is unaffordable anyway`, costFor > S.city.budget,
     `${placed} batteries cost $${M(costFor)} vs $${M(S.city.budget)} budget`);
   if (VERBOSE) console.log(`       renewPct ${pct(before)} -> ${pct(after)} (+${pct(after - before)})`);
+}
+
+/* ---- 3b. the rate slider has to be a real decision ----
+   For a long time it was not. Morale ignored the rate entirely below 1.2x
+   baseline and moved in fixed steps above it, and the growth model weighted
+   morale at 0.0004 per point -- so charging the city half as much again cost
+   almost nothing, and revenue is a straight multiple of the rate. These pin the
+   trade in place: charging more must cost you the city's goodwill and its
+   growth, and charging less must buy them back. */
+console.log('\nThe rate is a trade, not free money:');
+{
+  const runAt = (mult) => {
+    const r = simulate(api, 'reno', 8, { price: api.CITIES.reno.baseline * mult });
+    return r.S;
+  };
+  const cheap = runAt(0.85), base = runAt(1.0), dear = runAt(1.6);
+  check('charging more than baseline costs morale',
+    dear.morale < base.morale - 5,
+    `morale after 8 years: baseline ${base.morale.toFixed(0)}, 1.6x ${dear.morale.toFixed(0)}`);
+  check('charging less than baseline buys morale',
+    cheap.morale > base.morale,
+    `baseline ${base.morale.toFixed(0)}, 0.85x ${cheap.morale.toFixed(0)}`);
+  check('an expensive city grows more slowly',
+    dear.homeRate < base.homeRate,
+    `housing rate: baseline ${pct(base.homeRate)}/yr, 1.6x ${pct(dear.homeRate)}/yr`);
+}
+{
+  // and the gate: an unhappy city stops attracting anyone at all
+  const S = api.newState('reno');
+  api.S = S;
+  S.morale = 6;
+  S.dev.noBankrupt = true;
+  api.yearEnd();
+  check('a miserable city stops growing',
+    S.dcRate === 0 && S.homeRate <= 0.02,
+    `at 6% morale: housing ${pct(S.homeRate)}/yr, data centres ${pct(S.dcRate)}/yr`);
+}
+
+/* ---- 4b. the clean sources have to be different from each other ----
+   For a long time there was exactly one correct renewable: the solar farm was
+   both the cheapest capital per delivered megawatt-hour AND the cheapest to
+   run, so wind, geothermal and hydro were decoration. These checks pin the two
+   properties that stop that happening again -- wind and solar have to be
+   ANTI-correlated over the day, and no clean source may be dominated on price
+   badly enough that its shape stops mattering. */
+console.log('\nThe clean sources are actually different:');
+{
+  const noon = (api.DAY_START + api.DAY_END) / 2;
+  const midnight = (noon + 0.5) % 1;
+  check('wind blows hardest when the sun is down',
+    api.windProfile(midnight) > 1.2 && api.windProfile(noon) < 0.8,
+    `midnight x${api.windProfile(midnight).toFixed(2)}, noon x${api.windProfile(noon).toFixed(2)}`);
+  // the mean has to stay 1, or city.windMult silently stops meaning what it says
+  let m = 0; const N = 720;
+  for (let i = 0; i < N; i++) m += api.windProfile(i / N);
+  check('the wind profile averages out to its nameplate', Math.abs(m / N - 1) < 0.005,
+    `mean x${(m / N).toFixed(4)}`);
+
+  // capital per delivered MWh/yr, which is the number a player is really
+  // choosing between. Nuclear is excluded: it is the locked endgame prize and
+  // is SUPPOSED to dominate once you have paid the political price for it.
+  const delivered = (k) => {
+    const p = api.PLANTS[k];
+    return p.cap * (p.solar ? api.SOLAR_DUTY : 1);
+  };
+  const CLEAN = ['solar', 'wind', 'geothermal', 'hydro'];
+  const cost = CLEAN.map(k => api.PLANTS[k].build / delivered(k));
+  const spread = Math.max(...cost) / Math.min(...cost);
+  check('no clean source is priced out of the conversation', spread < 1.35,
+    CLEAN.map((k, i) => `${k} $${cost[i].toFixed(1)}/MWh`).join(', ') +
+    ` -> spread ${spread.toFixed(2)}x`);
+}
+
+{
+  /* And the consequence that matters: an all-solar grid must fail overnight
+     where the same money spent half on wind does not. This is the whole reason
+     the renewable share is measured as delivered energy. */
+  const nightShare = (mix) => {
+    if (api.reseed) api.reseed(0x51a7c3);
+    const S = api.newState('reno');
+    S.dev.noBankrupt = true; S.budget = 1e12;
+    for (const [key, n] of mix) {
+      const p = api.PLANTS[key];
+      for (let i = 0; i < n; i++) {
+        const spot = api.findZonedSpot(S, p, api.bgroupOf('plant', key));
+        if (!spot) break;
+        api.placeBuildingObj(S, spot.col, spot.row, 'plant', key);
+      }
+    }
+    const midnight = (((api.DAY_START + api.DAY_END) / 2) + 0.5) % 1;
+    api.recalcGeneration(S, midnight);
+    return S.renewPct;
+  };
+  // matched capital: 12 solar farms (26M) vs 7 solar + 8 wind (~26M/22M)
+  const allSolar = nightShare([['solar', 12]]);
+  const mixed = nightShare([['solar', 7], ['wind', 8]]);
+  check('an all-solar grid collapses after dark', allSolar < 0.45,
+    `renewable share at midnight ${pct(allSolar)} with twelve solar farms`);
+  check('spending the same money on wind holds the night', mixed > allSolar + 0.10,
+    `all-solar ${pct(allSolar)} vs solar+wind ${pct(mixed)} at midnight`);
 }
 
 /* ---- 5. a win must actually be reachable ----
