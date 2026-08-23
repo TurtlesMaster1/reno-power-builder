@@ -87,7 +87,7 @@ function loadGame() {
       annualCosts, PLANTS, CITIES, POLICIES, RENEW_SOURCES, YEAR_SECONDS,
       placeBuildingObj, findZonedSpot, bgroupOf, tryPlace, tryDemolish, footprintFree,
       serializeState, restoreState, getSolarMult, windProfile, SOLAR_DUTY,
-      DAY_START, DAY_END,
+      DAY_START, DAY_END, updateSmog, smogAt, GRID,
       get S(){ return S; }, set S(v){ S = v; } };
     globalThis.__api.reseed = globalThis.__reseed;
   `, ctx, { filename: 'game.js' });
@@ -328,6 +328,86 @@ console.log('\nThe clean sources are actually different:');
     `renewable share at midnight ${pct(allSolar)} with twelve solar farms`);
   check('spending the same money on wind holds the night', mixed > allSolar + 0.10,
     `all-solar ${pct(allSolar)} vs solar+wind ${pct(mixed)} at midnight`);
+}
+
+/* ---- 4c. the smoke has to do something ----
+   Fossil plants used to emit a decorative plume and nothing else: you could
+   park four coal stations directly upwind of the densest housing on the board
+   and suffer only a number in the CO2 readout. These pin the three consequences
+   -- the land goes bad downwind and not upwind, it recovers once the source is
+   gone, and it costs the city its morale and its growth. */
+console.log('\nSmoke does something:');
+// the prevailing wind, as game.js reads it off the renderer (which is absent here)
+const WIND_U = (() => { const l = Math.hypot(-38, 15); return { x: -38 / l, z: 15 / l }; })();
+{
+  const S = api.newState('reno');
+  api.S = S;
+  S.dev.noBankrupt = true; S.budget = 1e12;
+  // Reno starts with a fossil fleet already on the board; clear it so this
+  // measures one plume rather than the sum of six.
+  S.buildings = S.buildings.filter(b => b.kind !== 'plant');
+  api.placeBuildingObj(S, 20, 20, 'plant', 'coal');
+  for (let y = 0; y < 4; y++) api.updateSmog(S);
+
+  // coal is 2x2, so its plume starts from the centre of the footprint
+  const at = (d) => api.smogAt(S, Math.round(20.5 + WIND_U.x * d), Math.round(20.5 + WIND_U.z * d));
+  const down = at(4), up = at(-4);
+  check('a coal plant poisons the ground downwind of it', down > 0.4,
+    `four tiles downwind: ${down.toFixed(2)}`);
+  check('and leaves the ground upwind alone', up < 0.05,
+    `four tiles upwind: ${up.toFixed(3)} vs ${down.toFixed(3)} downwind`);
+  check('a plume thins with distance', at(2) > at(7) && at(7) > 0,
+    `2 tiles ${at(2).toFixed(2)}, 7 tiles ${at(7).toFixed(2)}`);
+
+  const dirty = down;
+  S.buildings = S.buildings.filter(b => b.plant !== 'coal');
+  for (let y = 0; y < 4; y++) api.updateSmog(S);
+  check('and the land recovers once the plant is gone', at(4) < dirty * 0.35,
+    `${dirty.toFixed(2)} -> ${at(4).toFixed(2)} four years after demolition`);
+}
+{
+  /* And it has to reach the people. Comparing a coal city against a clean one
+     would measure the wrong thing -- the coal city has more supply and browns
+     out less, which is worth more morale than the smog costs. So both runs
+     build the SAME three coal plants and differ only in where: upwind of the
+     houses, where the plume blows over them, or downwind, where it blows away.
+     That is exactly the decision the model exists to make matter. */
+  const run = (side) => {
+    if (api.reseed) api.reseed(0x77aa31);
+    api.S = api.newState('reno');
+    const S = api.S;
+    S.dev.noBankrupt = true; S.budget = 1e12;
+    let n = 0, cx = 0, cy = 0;
+    for (const b of S.buildings) if (b.kind !== 'plant') { cx += b.col; cy += b.row; n++; }
+    cx = n ? cx / n : 20; cy = n ? cy / n : 20;
+    const sgn = side === 'upwind' ? -1 : 1;
+    let built = 0;
+    for (const d of [4, 6, 8]) {
+      // nudge around the target until a 2x2 actually fits, so both sides end up
+      // with the same number of plants and only their siting differs
+      const c0 = Math.round(cx + sgn * WIND_U.x * d), r0 = Math.round(cy + sgn * WIND_U.z * d);
+      let placed = false;
+      for (let ring = 0; ring <= 3 && !placed; ring++)
+        for (let dr = -ring; dr <= ring && !placed; dr++)
+          for (let dc = -ring; dc <= ring && !placed; dc++) {
+            const c = c0 + dc, r = r0 + dr;
+            if (c < 0 || r < 0 || c >= api.GRID - 1 || r >= api.GRID - 1) continue;
+            if (!api.footprintFree(S, c, r, 2, api.PLANTS.coal)) continue;
+            api.placeBuildingObj(S, c, r, 'plant', 'coal'); built++; placed = true;
+          }
+    }
+    for (let i = 0; i < api.YEAR_SECONDS * 30 * 8; i++) { api.update(1 / 30); if (S.over) break; }
+    return { S, built };
+  };
+  const up = run('upwind'), down = run('downwind');
+  check('the same coal plants sited upwind of the houses cost more morale',
+    up.built === down.built && up.S.morale < down.S.morale - 3,
+    `${up.built} vs ${down.built} plants: upwind ${up.S.morale.toFixed(0)}% morale ` +
+    `(exposure ${pct(up.S.smogExposure)}), downwind ${down.S.morale.toFixed(0)}% ` +
+    `(exposure ${pct(down.S.smogExposure)})`);
+  check('and the city grows more slowly under the plume',
+    up.S.homesNow < down.S.homesNow,
+    `homes after 8 years: upwind ${M(up.S.homesNow)}, downwind ${M(down.S.homesNow)}`);
 }
 
 /* ---- 5. a win must actually be reachable ----

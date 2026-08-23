@@ -248,6 +248,7 @@ function newState(cityKey){
     homeSprites:0, dcSprites:0, dcRate:c.r_dc, homeRate:c.r_homes,
     homesNow:c.homes_start, dcsNow:c.dc_start, blackoutYear:0,
     batterySoC:0.6, batteryStore:0, batteryDispatch:0,
+    smog:newSmog(), smogExposure:0, smogPeak:0,
     policies:new Set(), policyAnnual:0, peakShave:0, moraleBuffer:false,
     bankruptYears:0, nuclearUnlocked:false, coalBanned:false,
     won:false, over:false, demandScale:1, revenueBase:0,
@@ -693,6 +694,14 @@ function siteScore(s, col, row, size, group){
   const t = s.tiles[row][col];
   const wd = t.waterDist;
   let sc = 0;
+  // Nobody chooses to move in under a plume. Heavy enough and the tile is not
+  // a candidate at all, which is what makes a badly sited coal plant show up as
+  // a hole in the map where the town refused to grow.
+  if(group==='house' || group==='dc'){
+    const sm = smogAt(s, col, row);
+    if(sm > 0.55) return -1e6;
+    sc -= sm * 14;
+  }
   if(group==='house'){
     if(wd<=1) sc += 6; else if(wd<=2) sc += 4; else if(wd<=4) sc += 2;  // sea/river views
     if(t.type==='forest') sc += 1;
@@ -717,6 +726,99 @@ function siteScore(s, col, row, size, group){
   }
   return sc;
 }
+/* =========================== POLLUTION ================================
+   The smoke plumes were decoration. You could park four coal plants directly
+   upwind of the densest housing on the board and the only consequence was a
+   number in the CO2 readout -- which is a strange thing for a game about the
+   sky above a city to be silent on, and it removed the one reason to care
+   WHERE a fossil plant goes rather than just how many megawatts it is.
+
+   A smog field on the tile grid fixes that. Each fossil plant lays a plume
+   downwind along the same vector the renderer leans its smoke along, weighted
+   by how dirty it is, spreading and thinning with distance. The field decays
+   year on year, so a plant that is demolished leaves land that recovers over
+   about three years rather than a permanent scar.
+
+   Three consequences, which are the three things a real neighbourhood downwind
+   of a stack actually suffers: the ground dries out and dies (the renderer
+   tints it, see setSmog), the people who live in it are angry (morale), and
+   nobody new moves in (growth). */
+
+/* Taken from renderer3d.js, which loads first and owns it: the plume has to lie
+   along the vector the visible smoke leans down, or the game contradicts its
+   own picture. Magnitude is the renderer's business -- only the direction
+   matters here. The fallback is for the headless test harness, which has no
+   renderer to ask. */
+const WIND_VEC = window.WIND_VEC || { x:-38, z:15 };
+const WIND_UNIT = (() => {
+  const l = Math.hypot(WIND_VEC.x, WIND_VEC.z);
+  return { x: WIND_VEC.x/l, z: WIND_VEC.z/l };
+})();
+
+const PLUME_LEN = 8;        // tiles downwind before a plume has thinned to nothing
+const SMOG_DECAY = 0.70;    // survives year to year; ~3 years to clear once the source goes
+const SMOG_GAIN  = 0.35;    // how much of a year's emission sticks
+
+/* Local air quality is soot, not carbon. A gas turbine and a coal station are
+   within a factor of two of each other on CO2 per year and nowhere near it on
+   what actually lands on the neighbourhood downwind -- particulates, sulphur,
+   the visible plume. Scoring the plume on CO2 would have made the cleanest
+   fossil plant in the game poison the map almost as fast as the dirtiest, which
+   is both wrong and removes the reason to prefer gas to coal when you have to
+   burn something. Coal is the unit. */
+const SOOT = { coal:1.0, oil:0.75, peaker:0.30, gas:0.28 };
+
+function newSmog(){ return new Float32Array(GRID*GRID); }
+
+/* One year of emission and decay. Called from yearEnd(), before growth is
+   scored, so a block that went bad this year is already unattractive. */
+function updateSmog(s){
+  const N = GRID, field = s.smog;
+  const emit = new Float32Array(N*N);
+  for(const b of s.buildings){
+    if(b.kind!=='plant') continue;
+    const p = PLANTS[b.plant];
+    if(!p.co2) continue;
+    const strength = (SOOT[b.plant] || 0.3) * (b.capRatio||1);
+    const sz = b.size||1;
+    const ox = b.col + (sz-1)/2, oz = b.row + (sz-1)/2;
+    for(let d=1; d<=PLUME_LEN; d++){
+      // thins with distance, and spreads across the wind as it goes -- which is
+      // why a plant three tiles upwind of you is much worse than one eight
+      const fall = strength * (1 - d/(PLUME_LEN+1));
+      const spread = Math.max(1, Math.round(d*0.45));
+      const cx = ox + WIND_UNIT.x*d, cz = oz + WIND_UNIT.z*d;
+      for(let k=-spread; k<=spread; k++){
+        const w = fall * (1 - Math.abs(k)/(spread+1));
+        // step across the wind, not across the grid
+        const px = Math.round(cx - WIND_UNIT.z*k), pz = Math.round(cz + WIND_UNIT.x*k);
+        if(px<0||pz<0||px>=N||pz>=N) continue;
+        emit[pz*N+px] += w;
+      }
+    }
+  }
+  let exposure = 0, homes = 0;
+  for(let i=0;i<field.length;i++){
+    field[i] = clamp(field[i]*SMOG_DECAY + emit[i]*SMOG_GAIN, 0, 1);
+  }
+  /* Exposure is what the PEOPLE breathe, not the board average: an industrial
+     corner choking on its own smoke costs nothing if nobody lives there, and
+     that asymmetry is the whole reason siting matters. */
+  for(const b of s.buildings){
+    if(!RES_KINDS.has(b.kind)) continue;
+    homes++; exposure += field[b.row*N+b.col];
+  }
+  s.smogExposure = homes>0 ? exposure/homes : 0;
+  s.smogPeak = 0;
+  for(let i=0;i<field.length;i++) if(field[i]>s.smogPeak) s.smogPeak = field[i];
+}
+
+function smogAt(s, col, row){
+  if(!s.smog) return 0;
+  if(col<0||row<0||col>=GRID||row>=GRID) return 0;
+  return s.smog[row*GRID+col];
+}
+
 /* ----------------------------- STREET GRID ------------------------------
    Cities are not solid masses of building. They are blocks separated by
    streets, and that structure is most of what makes a settlement read as a
@@ -1247,6 +1349,13 @@ function yearEnd(){
      open revolt does not merely grow slowly, it stops. */
   const MORALE_FLOOR = 10;
   const gate = clamp((S.morale - MORALE_FLOOR) / (MORALE_STALL - MORALE_FLOOR), 0, 1);
+  // smog first: growth is scored against it, and morale reads it below
+  updateSmog(S);
+  if(window.R3D && R3D.setSmog) R3D.setSmog(S);   // repaint the ground
+  if(S.smogExposure > 0.28)
+    log(`Smog is settling over the neighbourhoods downwind of your fossil plants `
+      +`(${Math.round(S.smogExposure*100)}% exposure). The land is drying out and nobody is moving in.`, 'bad');
+
   if(!S.dev.homeFreeze){
     let r = S.city.r_homes;
     // measured against the CITY's baseline, not an absolute cent figure: 3c
@@ -1339,7 +1448,7 @@ function updateMorale(outage){
   const dPrice = ratio <= 1 ? (1 - ratio) * 6
                             : -Math.pow(ratio - 1, 1.4) * 14;
   const dOut  = -Math.min(1, outage || 0) * 14;   // a year fully dark costs 14
-  const dSmog = -(S.smogExposure || 0) * 12;      // 0..1, see the pollution model
+  const dSmog = -(S.smogExposure || 0) * 24;      // 0..1, see the pollution model
 
   let d = dPrice + dOut + dSmog;
   if(S.moraleBuffer && d < 0) d *= 0.5;           // Rate Assistance softens it
@@ -1498,6 +1607,10 @@ function serializeState(s){
     homesNow:s.homesNow, dcsNow:s.dcsNow, homeRate:s.homeRate, dcRate:s.dcRate,
     homeSprites:s.homeSprites, dcSprites:s.dcSprites,
     batterySoC:s.batterySoC, blackoutYear:s.blackoutYear,
+    // sparse: a clean map stores nothing, and a smoggy one stores a few hundred
+    // bytes rather than sixteen hundred zeroes
+    smog:(()=>{ const out=[]; for(let i=0;i<s.smog.length;i++)
+      if(s.smog[i]>0.01) out.push(i, Math.round(s.smog[i]*255)); return out; })(),
     bankruptYears:s.bankruptYears, targetHeldYears:s.targetHeldYears,
     yearRenewShare:s.yearRenewShare,
     co2Start:s.co2Start, renewStart:s.renewStart,
@@ -1548,8 +1661,10 @@ function restoreState(d){
   const scalars = ['time','year','speed','budget','morale','price','fuelMult','demandMult',
     'homesNow','dcsNow','homeRate','dcRate','homeSprites','dcSprites','batterySoC',
     'blackoutYear','bankruptYears','targetHeldYears','yearRenewShare','peakShave','moraleBuffer','nuclearUnlocked','coalBanned',
-    'co2Start','renewStart'];
+    'co2Start','renewStart','smogExposure','smogPeak'];
   for(const k of scalars) if(d[k]!==undefined) s[k]=d[k];
+  s.smog = newSmog();
+  if(d.smog) for(let i=0;i<d.smog.length;i+=2) s.smog[d.smog[i]] = d.smog[i+1]/255;
   s.policies = new Set(d.policies||[]);
   recomputePolicyAnnual(s);
   // demand must be rebuilt BEFORE generation: battery dispatch is defined as the
@@ -1721,6 +1836,14 @@ function terrainHTML(t){
 
   if(t.waterDist != null && t.waterDist !== Infinity && t.type !== 'water')
     h += row('Water', t.waterDist + (t.waterDist === 1 ? ' tile away' : ' tiles away'));
+
+  const sm = smogAt(S, t.col, t.row);
+  if(sm > 0.03){
+    h += row('Smog', Math.round(sm*100) + '%', sm>0.5?'bad':'');
+    h += sm > 0.55
+      ? `<div class="insp-note bad">Too polluted to live on. Nothing will be built here until it clears.</div>`
+      : `<div class="insp-note">Downwind of a fossil plant. The land is drying out.</div>`;
+  }
 
   if(S.placeMode && S.placeMode !== 'demolish' && S.placeMode !== 'rooftop'){
     const pl = PLANTS[S.placeMode];
@@ -2395,6 +2518,7 @@ function enterGame(state){
   autoPaused=false; syncSpeedButtons(S.paused?0:(S.speed||1));
   resize();
   R3D.buildWorld(S, GRID);   // build the 3D world (terrain, decorations, buildings)
+  R3D.setSmog(S);            // a resumed save can start with poisoned ground
   refreshBuildMenu();
   devSync();                 // reflect this city's defaults into the dev panel
 }

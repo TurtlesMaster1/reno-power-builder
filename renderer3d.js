@@ -53,6 +53,11 @@ const R3D = (() => {
      the residential core, so the smoke from your generation drifts over the
      neighbourhoods that live with it rather than straight off the nearest edge. */
   const WIND = { x: -38, z: 15 };
+  // published for game.js, whose pollution plumes have to lie along the vector
+  // the visible smoke leans down (see POLLUTION there). This file loads first,
+  // so game.js always finds it; the headless test harness, which has no
+  // renderer at all, falls back to the same numbers.
+  window.WIND_VEC = WIND;
   const WIND_DIR = (() => {                       // unit vector, for the motes
     const l = Math.hypot(WIND.x, WIND.z);
     return { x: WIND.x / l, z: WIND.z / l };
@@ -1598,6 +1603,48 @@ const R3D = (() => {
   }
 
   /* --------------------------- hover highlight ------------------------ */
+  /* SMOG ON THE GROUND.
+
+     game.js keeps a smog field over the tile grid (see POLLUTION there); this
+     is what makes it visible. Every land tile already carries a per-instance
+     colour -- a small brightness jitter so the ground is not flat -- so the
+     tint costs nothing extra: multiply that colour toward a dry yellow, then
+     toward dead brown, and grass under a plume goes from green to straw to
+     bare dirt. It reverses on its own as the field decays, which is what makes
+     demolishing the coal plant feel like it did something.
+
+     Called at the year boundary rather than per frame; sixteen hundred tiles is
+     cheap once a year and pointless sixty times a second. Only tiles that are
+     currently tinted or need to be are touched, so a clean map costs one pass
+     of comparisons and no buffer upload at all. */
+  const SMOG_DRY = new THREE.Color(1.00, 0.88, 0.54);
+  const SMOG_DEAD = new THREE.Color(0.62, 0.50, 0.37);
+  const _sc = new THREE.Color(), _st = new THREE.Color();
+  function setSmog(S) {
+    if (!S || !S.smog || !tileInfo.length) return;
+    const touched = new Set();
+    for (let r = 0; r < GRIDN; r++) for (let c = 0; c < GRIDN; c++) {
+      const i = r * GRIDN + c, info = tileInfo[i];
+      if (!info) continue;
+      const t = S.tiles[r][c];
+      if (t.type === 'water') continue;          // a river does not dry out
+      const v = S.smog[i] || 0;
+      const lit = v > 0.03;
+      if (!lit && !info.smogged) continue;
+      _sc.copy(info.baseColor);
+      if (lit) {
+        _st.setRGB(1, 1, 1)
+          .lerp(SMOG_DRY, Math.min(1, v * 2.2))
+          .lerp(SMOG_DEAD, Math.max(0, (v - 0.45) * 1.8));
+        _sc.multiply(_st);
+      }
+      info.mesh.setColorAt(info.idx, _sc);
+      info.smogged = lit;
+      touched.add(info.mesh);
+    }
+    for (const m of touched) if (m.instanceColor) m.instanceColor.needsUpdate = true;
+  }
+
   function setHover(col, row, size, state) {
     if (!hoverMesh) return;
     if (col == null) { hoverMesh.visible = false; return; }
@@ -1756,6 +1803,6 @@ const R3D = (() => {
   return {
     init, ready, resize, buildWorld, addBuilding, removeBuilding, refreshBuilding,
     pickTile, pan, zoomAt, centerOn, setHover, render, setPixelScale,
-    viewQuad, lookAtTile,
+    viewQuad, lookAtTile, setSmog,
   };
 })();
