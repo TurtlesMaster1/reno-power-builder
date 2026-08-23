@@ -331,8 +331,14 @@ body{
   opacity:.25;
 }
 .mix-seg + .mix-seg{ border-left:var(--px) solid var(--wood-dark); }
-.mix-legend{ margin-top:7px; display:flex; flex-direction:column; gap:3px; }
-.mix-row{ display:flex; align-items:center; gap:8px; font-size:10px; color:var(--text-2); }
+/* Two columns. A single column of seven sources was the tallest thing in the
+   sidebar and pushed the panel off the bottom of a 720p screen; paired up it
+   fits the same information in four rows. */
+.mix-legend{ margin-top:7px; display:grid; grid-template-columns:1fr 1fr;
+  gap:3px 10px; }
+.mix-row{ display:flex; align-items:center; gap:6px; font-size:10px;
+  color:var(--text-2); min-width:0; }
+.mix-row>span:nth-child(2){ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .mix-dot{ width:10px; height:10px; flex:none; box-shadow:0 0 0 var(--px) var(--wood-dark); }
 .mix-row b{ margin-left:auto; color:var(--text); }
 /* a source running at zero right now — solar after dusk — keeps its row rather
@@ -606,8 +612,17 @@ body{
   .price-control{ width:224px; }
   .event-log{ width:290px; }
 }
-@media (max-height:760px){
-  :root{ --buildbar-h:276px; --topbar-h:68px; }
-  .side-block{ padding:8px; }
+@media (max-height:800px){
+  :root{ --buildbar-h:268px; --topbar-h:66px; }
+  .side-block{ padding:7px 8px; }
   .metric{ margin-bottom:6px; }
+  #minimap{ max-width:132px; }
+  #sidebar{ gap:8px; }
+}
+/* A 720p projector is the smallest thing this has to survive. */
+@media (max-height:730px){
+  :root{ --buildbar-h:246px; --topbar-h:62px; }
+  #minimap{ max-width:112px; }
+  .side-label{ margin-bottom:4px; }
+  .kv{ padding:3px 0; }
 }

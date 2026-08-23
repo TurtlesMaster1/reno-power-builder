@@ -1593,11 +1593,18 @@ const MIX_COLORS = {
   battery:'#caa64a', gas:'#8a93a3', natural_gas:'#8a93a3', peaker:'#a8adb6',
   coal:'#4a4a52', oil:'#6e5a4a', other:'#9a8c78',
 };
+/* Short enough to survive a two-column legend in a 240px sidebar. The full
+   name is still on the row's title attribute. */
 const MIX_LABELS = {
-  solar:'Solar', rooftop:'Rooftop solar', wind:'Wind', hydro:'Hydro',
-  micro_hydro:'Hydro', geothermal:'Geothermal', nuclear:'Nuclear',
-  battery:'Battery', gas:'Natural gas', natural_gas:'Natural gas',
-  peaker:'Peaker gas', coal:'Coal', oil:'Oil / diesel', other:'Imported',
+  solar:'Solar', rooftop:'Rooftop', wind:'Wind', hydro:'Hydro',
+  micro_hydro:'Hydro', geothermal:'Geotherm', nuclear:'Nuclear',
+  battery:'Battery', gas:'Gas', natural_gas:'Gas',
+  peaker:'Peaker', coal:'Coal', oil:'Oil', other:'Imported',
+};
+const MIX_LONG = {
+  rooftop:'Rooftop solar', geothermal:'Geothermal', gas:'Natural gas',
+  natural_gas:'Natural gas', peaker:'Peaker gas', oil:'Oil / diesel',
+  other:'Imported from off-map',
 };
 const mixColor = k => MIX_COLORS[k] || '#9a8c78';
 const mixLabel = k => MIX_LABELS[k] || k;
@@ -1654,7 +1661,7 @@ function renderMix(){
     if(!row) continue;
     row.classList.toggle('idle', r.mwh <= 0);
     row.lastElementChild.textContent = Math.round(r.pct*100)+'%';
-    row.title = `${mixLabel(r.key)} — ${fmtMWh(r.mwh)} of ${fmtMWh(total)} right now`;
+    row.title = `${MIX_LONG[r.key]||mixLabel(r.key)} — ${fmtMWh(r.mwh)} of ${fmtMWh(total)} right now`;
   }
 }
 /* Renewable share of the energy delivered SO FAR THIS YEAR — the running
