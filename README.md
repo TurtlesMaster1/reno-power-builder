@@ -58,14 +58,22 @@ Requires a browser with WebGL (any current Chrome, Firefox, Edge, or Safari).
 |---|---|---|
 | Pan the map | Drag | **arrow keys** or **WASD** |
 | Zoom | Scroll wheel · pinch | **+** / **−** |
-| Re-centre the map | — | **C** |
+| Re-centre on the town | Click the city map | **C** |
 | Place a building | Pick it from the bottom bar, then click a tile | **Tab** to a card, **Enter**, then click |
 | Cancel placement | — | **Esc** |
 | Simulation speed | Buttons in the top bar | **0** pause · **1** normal · **2** double · **4** quadruple |
+| Inspect a building | Hover it | — |
 | Demolish | Demolish tab, then click a building | — |
 
 Demolishing a plant costs 20% of its build price. The game plays with a mouse, on a
 touchscreen, or from the keyboard alone.
+
+**One in-game year takes about a minute** at normal speed, and a year is one full
+day/night cycle. That is deliberately unhurried: the levers this game is actually
+about — moving the rate, passing policy, retiring a plant and watching morale
+answer over the following year — need room to be used. An earlier build ran a year
+in eighteen seconds and the only move you had time for was dropping a plant. The
+2x and 4x buttons are there for anyone who wants to skip ahead.
 
 **It saves as you go.** Progress is written at every year boundary and whenever you leave
 the tab, and the city-select screen offers to resume. The simulation also pauses itself
@@ -115,6 +123,21 @@ spent in blackout; the data-center growth rate bends on price *relative to that 
 own baseline*, on how clean the grid is, and — hardest of all — on reliability. Price the
 grid badly and the tenants you were building for stop arriving.
 
+**The interface tells you what the grid is made of.** The sidebar carries a live
+generation mix — a stacked bar and a legend of every source, ordered by output.
+A source producing nothing right now keeps its row and greys out rather than
+disappearing, because "your solar is doing nothing" is the lesson, not an empty
+row. Hovering any building says what it is and what it is doing at this instant:
+output against rated, running cost at the current fuel price, CO₂, battery
+charge, what a data centre draws.
+
+Clean energy is reported twice, labelled, because the two numbers answer
+different questions and conflating them was misleading. **This year** is the
+renewable share of the energy delivered so far this year — the figure the target
+is graded on. **Right now** is the instantaneous share, which on a solar-heavy
+grid falls to near zero every night. A dial in the top bar shows where in the
+day/night cycle you are, so "how long until dusk" is answerable at a glance.
+
 **Solar actually sets with the sun.** A full day/night cycle is one in-game year. Solar
 output follows the daylight curve to exactly zero at night, so a solar-only grid browns
 out after dusk. Battery storage tracks real energy: it discharges precisely the shortfall
@@ -145,7 +168,11 @@ redevelops upward rather than growth simply stalling.
 
 The street grid is a lattice of tiles nothing may be built on, so the gaps *are* the
 road network — drawn as sidewalk, carriageway and centre lines, with junctions paved
-corner to corner. Buildings turn to face whichever neighbouring tile is carriageway.
+corner to corner. Only the part of the lattice development has reached is paved: a
+tile becomes road once something is built within two tiles of it, so the network
+grows outward with the city and the frontier ends in stubs rather than running a
+full city grid of empty asphalt out into open desert.
+Buildings turn to face whichever neighbouring tile is carriageway.
 What gets built comes from a single 0–1 "intensity" (how central, how built-up, how the
 land was zoned), so the mix shifts continuously from office towers downtown through
 flats and townhouses to detached houses at the edge, with corner shops on corner plots
@@ -166,8 +193,10 @@ onto a real 3D box.
 ## Project structure
 
 ```
-index.html          markup + HUD skeleton (script tags carry ?v= — bump on release)
+index.html          markup + HUD skeleton (asset tags carry ?v= — bump on release)
 style.css           layout, theme, responsive rules
+pixelfont.css       the UI typeface, inlined  (generated — tools/genfont.py)
+frames.css          the UI 9-slice frames, inlined (generated — tools/genframes.py)
 game.js             simulation, economy, city data, hand-authored maps, UI, input
 renderer3d.js       Three.js renderer: terrain, procedural buildings, day/night, weather
 tiles_data.js       terrain textures inlined as data URIs (generated)
@@ -175,6 +204,33 @@ lib/three.min.js    Three.js r15x (vendored, MIT)
 assets/             source art packs (see Credits)
 tools/              Python asset pipeline — see below
 ```
+
+Every generated file is inlined as base64, so the page still makes no external
+request and still runs from a plain static host with no build step.
+
+### The interface is pixel art too
+
+The world renders to a low-resolution buffer and is upscaled nearest-neighbour,
+so the chrome is built out of the same size pixel and by the same rules: flat
+colour, hard edges, and shadows that are offset blocks rather than blur. There
+is not one gradient in `style.css`.
+
+`tools/genfont.py` builds the typeface. It rasterises a source face at a
+nine-pixel cell with anti-aliasing off and re-vectorises every lit pixel as a
+square contour — a genuine bitmap font in TrueType clothing. One design pixel is
+100 font units and the em is 1000, so the em box is exactly ten pixels: used at
+a multiple of 10px, every glyph edge lands on a whole screen pixel instead of
+being resampled to grey. The whole face is 3.8 kB.
+
+`tools/genframes.py` builds the panel frames — carved panel, raised button,
+pressed button, sunken well — as tiny bitmaps drawn one design pixel at a time
+and applied with CSS `border-image`, which is what gives the corners real
+pixel-art detail instead of a border radius.
+
+That constrains the type scale to two steps, 10px and 20px, since those are the
+only sizes the face is crisp at. Hierarchy comes from that jump and from ink
+colour; there is no half-step, because 12px or 14px would land the glyph grid
+between screen pixels and undo the point.
 
 ### `tools/simtest.mjs` — headless simulation tests
 
@@ -184,7 +240,7 @@ VM context, and drives `newState` / `update` / `yearEnd` directly — which turn
 questions into arithmetic:
 
 ```bash
-node tools/simtest.mjs            # 65 checks
+node tools/simtest.mjs            # 68 checks
 node tools/simtest.mjs --verbose  # plus a year-by-year ledger per city
 ```
 
@@ -197,6 +253,14 @@ actually earns.
 Two real bugs were found by these tests rather than by playing: `restoreState` rebuilt
 generation before demand, so a resumed grid came back with its battery storage idle; and
 the win condition could be satisfied on a single frame by demolishing fossil plants.
+
+Two more were found by building the end-of-run scorecard, which forced a comparison
+between where a city started and where it finished. The year-end log had been
+reporting the renewable share sampled *at* the year boundary — always midnight,
+where solar is zero — rather than the year average the win is judged on. And the
+city-select cards advertised a *nameplate* renewable share while the game measures
+delivered energy, so LA promised 39% and then opened on a meter reading 27%. Both
+now report the same thing the target is graded against.
 
 ### `tools/` — the art pipeline
 
