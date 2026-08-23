@@ -20,9 +20,9 @@
 <!-- Generated: the pixel face and the 9-slice frames, both inlined as
      data URIs so the page still makes no external requests.
      Rebuild with tools/genfont.py and tools/genframes.py. -->
-<link rel="stylesheet" href="pixelfont.css?v=37" />
-<link rel="stylesheet" href="frames.css?v=37" />
-<link rel="stylesheet" href="style.css?v=37" />
+<link rel="stylesheet" href="pixelfont.css?v=38" />
+<link rel="stylesheet" href="frames.css?v=38" />
+<link rel="stylesheet" href="style.css?v=38" />
 </head>
 <body>
 
@@ -55,7 +55,14 @@
         <label id="hud-clock-label">Midday</label>
         <div class="daynight frame-well"><div id="hud-clock-mark" class="dn-mark"></div></div>
       </div>
-      <div class="tb-stat"><label>Budget</label><span id="hud-budget">$50M</span></div>
+      <!-- The budget now moves every frame, so the bar says which way and how
+           fast: a running figure with no rate beside it is just a number that
+           will not sit still. -->
+      <div class="tb-stat budget" title="Revenue minus running costs, annualised. Build costs are charged when you build.">
+        <label>Budget</label>
+        <span id="hud-budget">$50M</span>
+        <em id="hud-budget-rate"></em>
+      </div>
       <div class="tb-stat morale">
         <label>Morale</label>
         <div class="bar frame-well"><div id="hud-morale-fill" class="bar-fill morale-fill"></div></div>
@@ -160,8 +167,8 @@
 </div>
 
 <script src="lib/three.min.js"></script>
-<script src="tiles_data.js?v=37"></script>
-<script src="renderer3d.js?v=37"></script>
-<script src="game.js?v=37"></script>
+<script src="tiles_data.js?v=38"></script>
+<script src="renderer3d.js?v=38"></script>
+<script src="game.js?v=38"></script>
 </body>
 </html>

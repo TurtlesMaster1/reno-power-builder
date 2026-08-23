@@ -533,6 +533,15 @@ body.policies-open{ --buildbar-h:470px; }
    that they are read together. */
 /* Why morale is moving, next to the bar. Tiny, and only present when there is
    something to say, so the top bar does not grow a permanent extra column. */
+/* The per-year rate beside the running budget, and the cause beside morale.
+   Both are 12px normal-weight and only present when there is something to say,
+   so the top bar does not grow a permanent extra column for either. */
+#hud-budget-rate{ font-size:12px; font-style:normal; margin-left:6px; }
+#hud-budget-rate.good{ color:var(--green-lit); }
+#hud-budget-rate.bad{ color:var(--red-lit); }
+.tb-stat.budget{ flex-direction:row; align-items:baseline; gap:0; }
+.tb-stat.budget label{ align-self:center; margin-right:8px; }
+
 #hud-morale-why{ font-size:12px; font-style:normal; margin-left:6px; }
 #hud-morale-why.bad{ color:var(--red); }
 #hud-morale-why.good{ color:var(--green); }

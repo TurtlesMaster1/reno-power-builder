@@ -241,6 +241,8 @@ function newState(cityKey){
     blackoutTimer:0, blackoutSet:new Set(), blackout:false,
     yrSold:0, yrHours:0,        // energy actually billed this year (see yearEnd)
     yrGen:0, yrRenew:0,         // energy generated / renewable share, this year
+    yrRevenue:0, yrCosts:0, yrPolicy:0,   // money accrued this year, for the ledger
+    netRate:0,                  // current annualised net, for the top bar
     yearRenewShare:0,           // last completed year's renewable share
     co2Start:0, renewStart:0,   // the grid as inherited, for the end-of-run card
     mix:{},                     // live generation by source, rebuilt each frame
@@ -1310,7 +1312,34 @@ function update(dt){
     // rather than on whatever the meter happened to read at the year boundary
     // (which always lands at midnight, where solar output is zero)
     S.yrGen   += S.gen * yf;
-    S.yrRenew += S.renewGen * yf; }
+    S.yrRenew += S.renewGen * yf;
+
+    /* MONEY ARRIVES CONTINUOUSLY.
+
+       Revenue and operating costs used to be settled in a single lump at the
+       year boundary: the budget sat frozen for a whole minute and then jumped.
+       That hides the thing the number is for -- you could not see a plant start
+       paying for itself, or watch a blackout cost you while it was happening,
+       and every financial consequence of a decision arrived detached from the
+       decision by up to a minute of play. A utility bills continuously, so this
+       does too: each frame accrues its own slice of the annual rates.
+
+       The yearly total is unchanged for revenue -- integrating the rate gives
+       exactly the average the old code computed from yrSold/yrHours -- but
+       costs are genuinely different, and better: a plant built in the eleventh
+       month used to be charged a full year of fuel and maintenance the moment
+       the year turned, and is now charged for the two weeks it actually ran.
+
+       Build costs stay lump-sum. Those are purchases, not accruals. */
+    const soldNow  = Math.min(S.gen, S.demand);
+    const customers = S.demandStart>0 ? soldNow/S.demandStart : 1;
+    const revRate  = S.revenueBase * customers * (S.price/S.city.baseline);
+    const costRate = annualCosts(S);
+    S.netRate = revRate - costRate + S.policyAnnual;
+    S.budget   += S.netRate * yf;
+    S.yrRevenue += revRate * yf;
+    S.yrCosts   += costRate * yf;
+    S.yrPolicy  += S.policyAnnual * yf; }
   let deficit = (S.demand - S.gen)/Math.max(1,S.demand);
   deficit = Math.max(0, deficit - S.peakShave);   // demand-response buffer
   S.deficitPct = deficit;
@@ -1460,17 +1489,20 @@ function yearEnd(){
   saveGame();                  // autosave at every year boundary
   log(`Growth outlook — housing ${(S.homeRate>=0?'+':'')}${(S.homeRate*100).toFixed(1)}%/yr, data centers +${(S.dcRate*100).toFixed(1)}%/yr.`);
 
-  // economics — the GDD's "revenue = units sold x price", rescaled so the money
-  // stays in the tens-of-millions range the budget is denominated in. Billing the
-  // energy actually delivered means a city that grows earns more (and a grid that
-  // browns out earns less), instead of revenue being frozen at its year-1 value.
-  const costs = annualCosts(S);
-  const sold = S.yrHours>0 ? S.yrSold/S.yrHours : Math.min(S.gen, S.demand);
-  const customers = S.demandStart>0 ? sold/S.demandStart : 1;
-  const revenue = S.revenueBase * customers * (S.price/S.city.baseline);
+  /* Economics -- the GDD's "revenue = units sold x price", rescaled so the money
+     stays in the tens-of-millions range the budget is denominated in. Billing
+     the energy actually delivered means a city that grows earns more, and a grid
+     that browns out earns less, instead of revenue being frozen at its year-1
+     value.
+
+     Nothing is settled here any more: update() has been accruing all of it
+     frame by frame (see MONEY ARRIVES CONTINUOUSLY). This only closes the books
+     and reports them, so the year-end log still gives you the ledger in one
+     place even though the budget got there a slice at a time. */
+  const revenue = S.yrRevenue, costs = S.yrCosts;
+  const net = revenue - costs + S.yrPolicy;
   S.yrSold = 0; S.yrHours = 0;
-  const net = revenue - costs + S.policyAnnual;
-  S.budget += net;
+  S.yrRevenue = 0; S.yrCosts = 0; S.yrPolicy = 0;
 
   // morale from price, outages and smog — computed before blackoutYear is
   // cleared for the new year
@@ -1687,6 +1719,9 @@ function serializeState(s){
     homeSprites:s.homeSprites, dcSprites:s.dcSprites,
     batterySoC:s.batterySoC, blackoutYear:s.blackoutYear,
     smogExposure:s.smogExposure, smogPeak:s.smogPeak,
+    // the books are open mid-year now, so a save has to carry them
+    yrRevenue:s.yrRevenue, yrCosts:s.yrCosts, yrPolicy:s.yrPolicy,
+    yrSold:s.yrSold, yrHours:s.yrHours,
     // sparse: a clean map stores nothing, and a smoggy one stores a few hundred
     // bytes rather than sixteen hundred zeroes
     smog:(()=>{ const out=[]; for(let i=0;i<s.smog.length;i++)
@@ -1741,7 +1776,8 @@ function restoreState(d){
   const scalars = ['time','year','speed','budget','morale','price','fuelMult','demandMult',
     'homesNow','dcsNow','homeRate','dcRate','homeSprites','dcSprites','batterySoC',
     'blackoutYear','bankruptYears','targetHeldYears','yearRenewShare','peakShave','moraleBuffer','nuclearUnlocked','coalBanned',
-    'co2Start','renewStart','smogExposure','smogPeak'];
+    'co2Start','renewStart','smogExposure','smogPeak',
+    'yrRevenue','yrCosts','yrPolicy','yrSold','yrHours'];
   for(const k of scalars) if(d[k]!==undefined) s[k]=d[k];
   s.smog = newSmog();
   if(d.smog) for(let i=0;i<d.smog.length;i+=2) s.smog[d.smog[i]] = d.smog[i+1]/255;
@@ -2094,6 +2130,12 @@ function updateHUD(){
   document.getElementById('hud-year').textContent=S.year;
   document.getElementById('hud-budget').textContent = S.city.sandbox ? '∞' : fmtMoney(S.budget);
   document.getElementById('hud-budget').style.color = S.budget<0?'var(--red)':'';
+  { const el = document.getElementById('hud-budget-rate');
+    const r = S.netRate || 0;
+    // annualised, because that is the unit every cost in the game is quoted in
+    el.textContent = S.city.sandbox ? '' :
+      (r>=0?'+':'−') + fmtMoney(Math.abs(r)).replace('−','') + '/yr';
+    el.className = S.city.sandbox ? '' : (r>=0 ? 'good' : 'bad'); }
   /* The bar FILL carries the state through its colour. The old stylesheet put a
      red-amber-green gradient inside the fill, which meant a nearly-empty morale
      bar still ended in green and read as healthy at a glance — the opposite of
