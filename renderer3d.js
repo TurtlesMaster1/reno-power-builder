@@ -27,7 +27,7 @@ const R3D = (() => {
   // Road network: the candidate lattice tiles, which of them are currently
   // paved, and a dirty flag so a burst of addBuilding() calls repaves once.
   let roadTiles = null, roadMeshes = null, roadPaved = null, roadsDirty = false;
-  let bridgeTiles = null, bridgeMeshes = null;
+  let bridgeTiles = null, bridgeMeshes = null, bridgeSpan = null;
   let recs = [];                    // building records {b, group, winMats, puffs, rotor, nb}
   let recByBuilding = new Map();
   let animTime = 0;                 // accumulated *game* time for animations
@@ -834,23 +834,52 @@ const R3D = (() => {
     canvas.style.imageRendering = 'pixelated';
     renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    /* HARD shadows, not the soft filter. Everything else on screen is made of
+       whole pixels -- the frame is rendered at 1/PIXEL_SCALE and upscaled
+       nearest-neighbour -- so a percentage-closer filter spends its entire
+       budget producing a gradient two screen pixels wide that the upscale then
+       turns to mush. An unfiltered map at twice the resolution costs the same
+       and gives shadow edges that land on the pixel grid like everything else. */
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    /* Linear tone mapping purely so exposure is available. ACES was the
+       obvious choice and it is the wrong one here: it desaturates, and this is
+       a flat-shaded pixel-art palette whose whole appeal is saturated colour --
+       the board came out looking bleached. Linear at exposure 1.0 is
+       bit-identical to no tone mapping at all, so daylight is untouched and the
+       only thing exposure does is lift the small hours. */
+    renderer.toneMapping = THREE.LinearToneMapping;
+    renderer.toneMappingExposure = 1.0;
 
     scene = new THREE.Scene();
     scene.background = new THREE.Color('#0a0e18');
+    /* A little distance haze on the far corner only. The camera sits 90 units
+       out, so anything nearer than about 130 puts the whole board in fog and
+       washes the entire picture toward sky colour -- which is exactly what the
+       first attempt at this did. The colour is driven from the sky each frame. */
+    scene.fog = new THREE.Fog(0x0a0e18, 132, 248);
 
     camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
 
-    hemi = new THREE.HemisphereLight(0xbcd6ee, 0x46443c, 0.9);
+    /* Sky above, GROUND below. The ground colour was a dead olive that belonged
+       to no surface on the board; taking it from the grass means a lit wall
+       picks up a green bounce and a wall over the desert picks up sand, which
+       is most of what makes a low-poly scene look like it is standing in a
+       place rather than floating in a studio. */
+    hemi = new THREE.HemisphereLight(0xbcd6ee, srgb('#5f7a46'), 0.9);
     scene.add(hemi);
 
     sun = new THREE.DirectionalLight(0xffffff, 2.2);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     const sc = sun.shadow.camera;
-    sc.left = -34; sc.right = 34; sc.top = 34; sc.bottom = -34; sc.near = 1; sc.far = 220;
-    sun.shadow.bias = -0.0006;
-    sun.shadow.normalBias = 0.025;
+    sc.left = -34; sc.right = 34; sc.top = 34; sc.bottom = -34; sc.near = 20; sc.far = 190;
+    /* Depth bias is measured in normalised depth across near..far, so it is
+       worth keeping that range tight: the light sits 80 units out, and over the
+       old 1..220 range a bias of -0.0012 worked out to a quarter of a world
+       unit -- comparable to the height of a house, which is why it erased the
+       shadows of everything small. */
+    sun.shadow.bias = -0.00035;
+    sun.shadow.normalBias = 0.02;
     sunTarget = new THREE.Object3D();
     scene.add(sunTarget);
     sun.target = sunTarget;
@@ -974,6 +1003,12 @@ const R3D = (() => {
 
     // --- ambient wind motes ---
     addWind();
+
+    // --- traffic and street lighting on whatever the town has paved ---
+    addCars();
+    addLamps();
+    retargetCars();
+    placeLamps();
 
     // --- hover/placement highlight ---
     hoverMesh = new THREE.Mesh(
@@ -1223,6 +1258,7 @@ const R3D = (() => {
       }
       drawBridges(spanned, N);
     }
+    bridgeSpan = spanned;
 
     for (let i = 0; i < spanned.length; i++) if (spanned[i]) served[i] = 1;
     roadPaved = served;
@@ -1269,6 +1305,8 @@ const R3D = (() => {
     road.instanceMatrix.needsUpdate = true;
     mark.instanceMatrix.needsUpdate = true;
     roadsDirty = false;
+    retargetCars();
+    placeLamps();
   }
 
   /* Deck, two railings and two piers per spanned tile. Orientation comes from
@@ -1314,6 +1352,195 @@ const R3D = (() => {
     deck.instanceMatrix.needsUpdate = true;
     rail.instanceMatrix.needsUpdate = true;
     pier.instanceMatrix.needsUpdate = true;
+  }
+
+  /* --------------------------- traffic ---------------------------------
+     A street grid with nothing moving on it is scenery. Cars are the cheapest
+     possible thing that makes the town look inhabited, and they cost almost
+     nothing: one InstancedMesh of boxes, a second of headlight quads, and a
+     scalar position along the tile a car is currently crossing.
+
+     They drive on the PAVED set -- the same array the road geometry is built
+     from -- so traffic appears exactly where development has reached and drives
+     over the bridges without knowing what a bridge is. At a junction a car
+     prefers to carry straight on and turns only when it has to, which is enough
+     to look like traffic and avoids the drunken-walk look of picking uniformly.
+     Reversing is a last resort, so a car in a cul-de-sac backs out rather than
+     freezing.
+
+     Speeds and counts are deliberately low: this is a 40x40 board seen from a
+     long way up, and a hundred cars at speed reads as an ant farm rather than
+     a town. */
+  const CAR_MAX = 56, CAR_SPEED = 1.15;      // tiles per second at 1x
+  const CAR_COLORS = ['#c8483c', '#3f6fa8', '#e0e2e4', '#4a4f57', '#d8a33a',
+                      '#4f8a5b', '#8e6bb0', '#c9c2ae'];
+  const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];   // dcol, drow
+  let carMesh = null, carLamp = null, cars = null, carCount = 0;
+
+  function addCars() {
+    const body = new THREE.BoxGeometry(0.30, 0.13, 0.17);
+    const lampGeo = new THREE.BoxGeometry(0.055, 0.045, 0.045);
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.15 });
+    const lampMat = new THREE.MeshStandardMaterial({
+      color: srgb('#fff3c4'), emissive: srgb('#ffe9a8'), emissiveIntensity: 1.6,
+    });
+    carMesh = new THREE.InstancedMesh(body, bodyMat, CAR_MAX);
+    carLamp = new THREE.InstancedMesh(lampGeo, lampMat, CAR_MAX * 2);
+    carMesh.castShadow = true; carMesh.receiveShadow = false;
+    carLamp.castShadow = false; carLamp.receiveShadow = false;
+    carMesh.frustumCulled = false; carLamp.frustumCulled = false;
+    const c3 = new THREE.Color();
+    for (let i = 0; i < CAR_MAX; i++) {
+      c3.set(srgb(CAR_COLORS[i % CAR_COLORS.length]));
+      carMesh.setColorAt(i, c3);
+    }
+    if (carMesh.instanceColor) carMesh.instanceColor.needsUpdate = true;
+    cars = [];
+    for (let i = 0; i < CAR_MAX; i++) cars.push({ col: 0, row: 0, dir: 0, t: 0, live: false });
+    carCount = 0;
+    worldGroup.add(carMesh); worldGroup.add(carLamp);
+  }
+
+  function pavedAt(r, c) {
+    return !!(roadPaved && r >= 0 && c >= 0 && r < GRIDN && c < GRIDN && roadPaved[r * GRIDN + c]);
+  }
+  function deckAt(r, c) {
+    return bridgeSpan && bridgeSpan[r * GRIDN + c] ? BRIDGE_H + 0.035 : ROAD_H + 0.065;
+  }
+
+  /* How much traffic the town supports, and where to put a car that has none.
+     Called whenever the paved set changes -- a new plant on the edge of town
+     opens a street, and the traffic should find it. */
+  function retargetCars() {
+    if (!cars || !roadPaved) return;
+    const open = [];
+    for (let r = 0; r < GRIDN; r++) for (let c = 0; c < GRIDN; c++)
+      if (roadPaved[r * GRIDN + c]) open.push(r * GRIDN + c);
+    // one car per twelve paved tiles, which keeps a small town quiet and a
+    // built-out one busy without ever filling the roads bumper to bumper
+    carCount = Math.min(CAR_MAX, Math.floor(open.length / 12));
+    for (let i = 0; i < CAR_MAX; i++) {
+      const car = cars[i];
+      if (i >= carCount) { car.live = false; continue; }
+      // keep a car that is still on a paved tile; respawn the rest
+      if (car.live && pavedAt(car.row, car.col)) continue;
+      if (!open.length) { car.live = false; continue; }
+      const k = open[(i * 7919 + 13) % open.length];
+      car.row = (k / GRIDN) | 0; car.col = k % GRIDN;
+      car.dir = (i * 3) & 3; car.t = ((i * 37) % 100) / 100; car.live = true;
+    }
+  }
+
+  /* STREET LIGHTING.
+
+     Night used to be the town switching off. Window emissives carried it alone,
+     which meant the roads -- the thing that gives the place its shape -- simply
+     vanished at dusk, and since a year is a day/night cycle you spend a third
+     of the game looking at that. Lamps stand on the paved set at a stride, so
+     they arrive with development like the roads do, and their heads are the
+     only thing that changes: the posts are always there, the glow follows the
+     day curve. */
+  const LAMP_MAX = 320, LAMP_STRIDE = 3, LAMP_H = 0.42;
+  let lampPost = null, lampHead = null, lampHeadMat = null;
+
+  function addLamps() {
+    const postGeo = new THREE.BoxGeometry(0.045, LAMP_H, 0.045);
+    const headGeo = new THREE.BoxGeometry(0.13, 0.05, 0.13);
+    const postMat = new THREE.MeshStandardMaterial({ color: srgb('#4a4f52'), roughness: 0.8 });
+    lampHeadMat = new THREE.MeshStandardMaterial({
+      color: srgb('#fff0c0'), emissive: srgb('#ffdc8a'), emissiveIntensity: 0.05,
+    });
+    lampPost = new THREE.InstancedMesh(postGeo, postMat, LAMP_MAX);
+    lampHead = new THREE.InstancedMesh(headGeo, lampHeadMat, LAMP_MAX);
+    lampPost.castShadow = true; lampPost.receiveShadow = false;
+    lampHead.castShadow = false; lampHead.receiveShadow = false;
+    lampPost.frustumCulled = false; lampHead.frustumCulled = false;
+    worldGroup.add(lampPost); worldGroup.add(lampHead);
+  }
+
+  function placeLamps() {
+    if (!lampPost || !roadPaved) return;
+    const m = new THREE.Matrix4(), v = new THREE.Vector3(),
+      q = new THREE.Quaternion(), s3 = new THREE.Vector3(1, 1, 1);
+    const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+    let n = 0;
+    for (let r = 0; r < GRIDN && n < LAMP_MAX; r++)
+      for (let c = 0; c < GRIDN && n < LAMP_MAX; c++) {
+        if (!roadPaved[r * GRIDN + c]) continue;
+        if ((r % LAMP_STRIDE) || (c % LAMP_STRIDE)) continue;
+        if (bridgeSpan && bridgeSpan[r * GRIDN + c]) continue;   // not out over the water
+        const x = worldX(c) + 0.36, z = worldZ(r) + 0.36;        // on the kerb, off the carriageway
+        m.compose(v.set(x, ROAD_H + LAMP_H / 2, z), q.identity(), s3);
+        lampPost.setMatrixAt(n, m);
+        m.compose(v.set(x, ROAD_H + LAMP_H, z), q.identity(), s3);
+        lampHead.setMatrixAt(n, m);
+        n++;
+      }
+    for (let k = n; k < LAMP_MAX; k++) { lampPost.setMatrixAt(k, hidden); lampHead.setMatrixAt(k, hidden); }
+    lampPost.instanceMatrix.needsUpdate = true;
+    lampHead.instanceMatrix.needsUpdate = true;
+  }
+
+  const _cm = new THREE.Matrix4(), _cv = new THREE.Vector3(),
+    _cq = new THREE.Quaternion(), _cs = new THREE.Vector3(1, 1, 1);
+  const _hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+
+  function updateCars(eff, day) {
+    if (!carMesh || !cars) return;
+    const lampsOn = day < 0.45;
+    let li = 0;
+    for (let i = 0; i < CAR_MAX; i++) {
+      const car = cars[i];
+      if (!car.live) {
+        carMesh.setMatrixAt(i, _hidden);
+        carLamp.setMatrixAt(li++, _hidden); carLamp.setMatrixAt(li++, _hidden);
+        continue;
+      }
+      car.t += eff * CAR_SPEED;
+      while (car.t >= 1) {
+        car.t -= 1;
+        const [dc, dr] = DIRS[car.dir];
+        car.col += dc; car.row += dr;
+        if (!pavedAt(car.row, car.col)) {      // fell off the network: back up and turn
+          car.col -= dc; car.row -= dr;
+        }
+        // carry straight on if the road does; otherwise turn, reversing only
+        // when there is genuinely nowhere else to go
+        const straight = DIRS[car.dir];
+        if (!pavedAt(car.row + straight[1], car.col + straight[0])) {
+          const back = car.dir ^ 1;
+          const options = [];
+          for (let d = 0; d < 4; d++) {
+            if (d === back) continue;
+            if (pavedAt(car.row + DIRS[d][1], car.col + DIRS[d][0])) options.push(d);
+          }
+          car.dir = options.length
+            ? options[(car.col * 7 + car.row * 13 + i) % options.length]
+            : back;
+        }
+      }
+      const [dc, dr] = DIRS[car.dir];
+      // ride on the right-hand side of the carriageway, like the centre lines say
+      const side = 0.19;
+      const ox = -dr * side, oz = dc * side;
+      const x = worldX(car.col) + dc * (car.t - 0.5) + ox;
+      const z = worldZ(car.row) + dr * (car.t - 0.5) + oz;
+      const y = deckAt(car.row, car.col);
+      _cq.setFromAxisAngle(AY, dc ? (dc > 0 ? 0 : Math.PI) : (dr > 0 ? -Math.PI / 2 : Math.PI / 2));
+      _cm.compose(_cv.set(x, y, z), _cq, _cs);
+      carMesh.setMatrixAt(i, _cm);
+
+      if (lampsOn) {
+        for (const sgn of [-1, 1]) {
+          const lx = x + dc * 0.17 - dr * sgn * 0.05;
+          const lz = z + dr * 0.17 + dc * sgn * 0.05;
+          _cm.compose(_cv.set(lx, y + 0.01, lz), _cq, _cs);
+          carLamp.setMatrixAt(li++, _cm);
+        }
+      } else { carLamp.setMatrixAt(li++, _hidden); carLamp.setMatrixAt(li++, _hidden); }
+    }
+    carMesh.instanceMatrix.needsUpdate = true;
+    carLamp.instanceMatrix.needsUpdate = true;
   }
 
   /* --------------------------- wind ------------------------------------
@@ -1677,6 +1904,32 @@ const R3D = (() => {
     SKY_WARM = new THREE.Color('#e8915a');
   const SUN_WARM = new THREE.Color('#ffd9a0'), SUN_WHITE = new THREE.Color('#fff7e8');
   const _sky = new THREE.Color();
+  /* Fit the shadow frustum to what is actually built.
+
+     It was pinned to the whole 40x40 board, so a 2048 map spread across 68
+     world units gave 30 texels per tile no matter how small the town was --
+     and a town is usually a fraction of the board. Fitting it to the built
+     bounds is free and typically doubles the effective resolution; it is
+     rechecked only when the building set changes, since re-deriving it every
+     frame would cost more than it saves. */
+  let shadowFitAt = -1;
+  function fitShadow(S) {
+    if (!sun || !S) return;
+    if (shadowFitAt === S.buildings.length) return;
+    shadowFitAt = S.buildings.length;
+    const b = builtBounds(S, 5);
+    if (!b) return;
+    const cx = (worldX(b.c0) + worldX(b.c1)) / 2, cz = (worldZ(b.r0) + worldZ(b.r1)) / 2;
+    // the sun sweeps east to west, so the frustum has to cover the diagonal of
+    // the built area plus the length of the longest shadow it can cast
+    const half = Math.max(10, Math.max(b.c1 - b.c0, b.r1 - b.r0) * 0.78 + 8);
+    const sc = sun.shadow.camera;
+    sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half;
+    sc.updateProjectionMatrix();
+    sunTarget.position.set(cx, 0, cz);
+    sunTarget.updateMatrixWorld();
+  }
+
   function updateLights(t) {
     const D = dayCurve(), day = dayAmount(t);
     // golden hour sits on each ramp, so it follows the curve rather than two
@@ -1689,13 +1942,23 @@ const R3D = (() => {
     const p = Math.min(1, Math.max(0, (t - D.start) / (D.end - D.start)));
     const el = (16 + 48 * Math.sin(Math.PI * p)) * Math.PI / 180;
     const ang = (110 + 140 * p) * Math.PI / 180;        // east -> west sweep
-    sun.position.set(80 * Math.cos(ang) * Math.cos(el), 80 * Math.sin(el), 80 * Math.sin(ang) * Math.cos(el));
+    // positioned RELATIVE to the shadow target, which fitShadow() parks over
+    // the built-up area -- an absolute position would swing the light
+    // direction every time the town's centre moved
+    const st = sunTarget.position;
+    sun.position.set(st.x + 80 * Math.cos(ang) * Math.cos(el),
+                     80 * Math.sin(el),
+                     st.z + 80 * Math.sin(ang) * Math.cos(el));
     sun.intensity = 2.3 * day;
     sun.color.copy(SUN_WARM).lerp(SUN_WHITE, Math.min(1, Math.sin(Math.PI * p) * 1.4));
     sun.castShadow = day > 0.02;
 
     moon.intensity = 0.32 * (1 - day);
     hemi.intensity = 0.18 + 0.75 * day;
+    // exposure follows the light: lift the small hours so a night city is
+    // legible, and pull noon back so the tone curve has somewhere to go
+    renderer.toneMappingExposure = 1.16 - 0.16 * day;
+    if (scene.fog) scene.fog.color.copy(_sky);
     // billboard props are unlit; fake the lighting with a brightness multiply
     const pb = 0.30 + 0.70 * day;
     for (const m of propMats) m.color.setRGB(pb, pb, Math.min(1, pb * 1.18));
@@ -1708,6 +1971,7 @@ const R3D = (() => {
     const eff = S.paused || S.over ? 0 : dt * S.speed;
     animTime += eff;
 
+    fitShadow(S);
     const day = updateLights(t);
     const isNight = day < 0.3;
 
@@ -1762,6 +2026,11 @@ const R3D = (() => {
     if (battAccMat) battAccMat.emissiveIntensity = 0.15 + 1.35 * (S.batterySoC || 0);
 
     updateWind(S, day);
+    updateCars(eff, day);
+    if (lampHeadMat) {
+      const glow = 1.5 * (1 - Math.min(1, day * 1.6));
+      if (lampHeadMat.emissiveIntensity !== glow) lampHeadMat.emissiveIntensity = glow;
+    }
 
     // blackout tile dimming (only rewrite colors when the set changes)
     const bk = (S.blackout ? 1 : 0) + ':' + [...S.blackoutSet].join(',');
