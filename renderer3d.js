@@ -1007,7 +1007,7 @@ const R3D = (() => {
     // --- traffic and street lighting on whatever the town has paved ---
     addCars();
     addLamps();
-    retargetCars();
+    retargetCars(S);
     placeLamps();
 
     // --- hover/placement highlight ---
@@ -1326,7 +1326,7 @@ const R3D = (() => {
     road.instanceMatrix.needsUpdate = true;
     mark.instanceMatrix.needsUpdate = true;
     roadsDirty = false;
-    retargetCars();
+    retargetCars(S);
     placeLamps();
   }
 
@@ -1392,11 +1392,112 @@ const R3D = (() => {
      Speeds and counts are deliberately low: this is a 40x40 board seen from a
      long way up, and a hundred cars at speed reads as an ant farm rather than
      a town. */
-  const CAR_MAX = 56, CAR_SPEED = 1.15;      // tiles per second at 1x
+  const CAR_MAX = 80, CAR_SPEED = 1.25;      // tiles per second at 1x
   const CAR_COLORS = ['#c8483c', '#3f6fa8', '#e0e2e4', '#4a4f57', '#d8a33a',
                       '#4f8a5b', '#8e6bb0', '#c9c2ae'];
   const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];   // dcol, drow
-  let carMesh = null, carLamp = null, cars = null, carCount = 0;
+  let carMesh = null, carLamp = null, cars = null, carActive = 0, lastFlow = 0;
+
+  /* Where trips start and end. A car with a random walk goes nowhere in
+     particular, and it shows: traffic that turns at random reads as debris
+     blowing down the street. These are real journeys -- a house to an office, a
+     warehouse to a school -- so the roads that carry the town's actual traffic
+     are the busy ones, and the lane out to the data centre fills up because
+     somebody works there.
+
+     An "access tile" is the paved tile a building fronts onto: the trip is
+     really door to door, but the driving happens on the road network, so each
+     end of a journey is the kerb outside. */
+  let homeStops = [], workStops = [];
+
+  const HOME_KIND = new Set(['home', 'townhouse', 'apartment']);
+  // everywhere somebody drives TO: jobs, errands, and the school run
+  const WORK_KIND = new Set(['office', 'warehouse', 'datacenter', 'civic', 'shop', 'plant']);
+
+  function accessTile(b) {
+    const sz = b.size || 1;
+    for (let r = b.row - 1; r <= b.row + sz; r++)
+      for (let c = b.col - 1; c <= b.col + sz; c++) {
+        const onRing = r < b.row || r >= b.row + sz || c < b.col || c >= b.col + sz;
+        if (onRing && pavedAt(r, c)) return r * GRIDN + c;
+      }
+    return -1;
+  }
+
+  function buildStops(S) {
+    homeStops.length = 0; workStops.length = 0;
+    if (!S) return;
+    for (const b of S.buildings) {
+      const kind = b.kind === 'plant' ? 'plant' : b.kind;
+      const home = HOME_KIND.has(kind), work = WORK_KIND.has(kind);
+      if (!home && !work) continue;
+      const a = accessTile(b);
+      if (a < 0) continue;
+      (home ? homeStops : workStops).push(a);
+    }
+  }
+
+  /* Flood the road network from one tile.
+
+     Deliberately NOT a point-to-point search. The paved set is frequently in
+     several disconnected pieces -- each starting plant paves its own island out
+     in the desert long before any street links them -- so picking a random
+     destination and routing to it fails most of the time, and the roads simply
+     stayed empty. Flooding once from the origin and then choosing among the
+     stops the flood actually reached costs the same single pass and always
+     produces a journey somebody could really make.
+
+     Scratch buffers are allocated once and reused; `seen` is stamped with a
+     rising sequence number rather than cleared, so a route costs one pass over
+     the reachable network and no allocation at all. A 40x40 board caps that at
+     1600 cells, and only a handful of cars re-route in any one frame. */
+  let bfsSeen = null, bfsPrev = null, bfsQueue = null, bfsStamp = 0, bfsCount = 0;
+  function floodFrom(from) {
+    const N = GRIDN, n = N * N;
+    if (!bfsSeen || bfsSeen.length !== n) {
+      bfsSeen = new Int32Array(n); bfsPrev = new Int32Array(n);
+      bfsQueue = new Int32Array(n); bfsStamp = 0;
+    }
+    const stamp = ++bfsStamp;
+    let head = 0, tail = 0;
+    bfsQueue[tail++] = from; bfsSeen[from] = stamp; bfsPrev[from] = -1;
+    while (head < tail) {
+      const cur = bfsQueue[head++];
+      const r = (cur / N) | 0, c = cur - r * N;
+      for (let d = 0; d < 4; d++) {
+        const nr = r + DIRS[d][1], nc = c + DIRS[d][0];
+        if (nr < 0 || nc < 0 || nr >= N || nc >= N) continue;
+        const k = nr * N + nc;
+        if (bfsSeen[k] === stamp || !roadPaved[k]) continue;
+        bfsSeen[k] = stamp; bfsPrev[k] = cur; bfsQueue[tail++] = k;
+      }
+    }
+    bfsCount = tail;
+    return stamp;
+  }
+  const reached = (stamp, k) => k >= 0 && bfsSeen[k] === stamp;
+  function pathTo(to) {
+    const path = [];
+    for (let k = to; k !== -1; k = bfsPrev[k]) path.push(k);
+    path.reverse();
+    return path;
+  }
+
+  /* RUSH HOUR. Two peaks an hour or so after sunrise and before sunset, a
+     midday plateau of errands, and a near-empty road network in the small
+     hours. `homeward` is the share of trips running work-to-home, so the
+     morning flows one way and the evening flows back. */
+  function trafficPhase(t) {
+    const D = dayCurve();
+    const am = D.start + D.dawn * 1.1, pm = D.end - D.dusk * 1.3;
+    const g = (c) => Math.exp(-Math.pow((t - c) / 0.05, 2));
+    const amP = g(am), pmP = g(pm);
+    const day = dayAmount(t);
+    const level = Math.min(1.25, 0.16 + 0.5 * day + 0.6 * Math.max(amP, pmP));
+    const peak = Math.max(amP, pmP);
+    const homeward = peak < 0.2 ? 0.5 : (pmP > amP ? 0.9 : 0.1);
+    return { level, homeward };
+  }
 
   function addCars() {
     const body = new THREE.BoxGeometry(0.30, 0.13, 0.17);
@@ -1417,39 +1518,147 @@ const R3D = (() => {
     }
     if (carMesh.instanceColor) carMesh.instanceColor.needsUpdate = true;
     cars = [];
-    for (let i = 0; i < CAR_MAX; i++) cars.push({ col: 0, row: 0, dir: 0, t: 0, live: false });
-    carCount = 0;
+    for (let i = 0; i < CAR_MAX; i++) cars.push({ path: null, leg: 0, t: 0, live: false, wait: 0 });
+    carActive = 0;
     worldGroup.add(carMesh); worldGroup.add(carLamp);
   }
 
   function pavedAt(r, c) {
     return !!(roadPaved && r >= 0 && c >= 0 && r < GRIDN && c < GRIDN && roadPaved[r * GRIDN + c]);
   }
-  function deckAt(r, c) {
-    return bridgeSpan && bridgeSpan[r * GRIDN + c] ? BRIDGE_H + 0.035 : ROAD_H + 0.065;
+  function deckAt(idx) {
+    return bridgeSpan && bridgeSpan[idx] ? BRIDGE_H + 0.035 : ROAD_H + 0.065;
   }
 
-  /* How much traffic the town supports, and where to put a car that has none.
-     Called whenever the paved set changes -- a new plant on the edge of town
-     opens a street, and the traffic should find it. */
-  function retargetCars() {
+  // deterministic-ish pick, so nothing here reaches for Math.random in a frame loop
+  let pickSeq = 1;
+  function pick(arr) {
+    if (!arr.length) return -1;
+    pickSeq = (pickSeq * 1103515245 + 12345) & 0x7fffffff;
+    return arr[pickSeq % arr.length];
+  }
+
+  /* Give a car a journey. Kept to a budget per frame: a route is a BFS over the
+     road network, and forty cars all arriving on the same frame would be forty
+     of them at once. Cars without a route simply wait, which is what a car
+     between journeys does anyway. */
+  let routeBudget = 0;
+  const _pool = [];
+  function newTrip(car, homeward) {
+    if (routeBudget <= 0) { car.wait = 0.2; return false; }
+    const from = pick(homeward ? workStops : homeStops);
+    if (from < 0) { car.wait = 0.5; return false; }
+    routeBudget--;
+    const stamp = floodFrom(from);
+
+    /* Destinations the flood reached, in preference order: the right kind of
+       trip first, then any stop at all, then -- on an island with nothing else
+       on it -- the far end of the island, so an isolated cluster still has
+       something moving on it rather than sitting dead. */
+    _pool.length = 0;
+    const want = homeward ? homeStops : workStops;
+    for (const k of want) if (k !== from && reached(stamp, k)) _pool.push(k);
+    if (!_pool.length) {
+      const other = homeward ? workStops : homeStops;
+      for (const k of other) if (k !== from && reached(stamp, k)) _pool.push(k);
+    }
+    let to = pick(_pool);
+    if (to < 0 && bfsCount > 3) to = bfsQueue[bfsCount - 1];   // furthest tile flooded
+    if (to < 0 || to === from) { car.wait = 0.6; return false; }
+
+    const path = pathTo(to);
+    if (path.length < 3) { car.wait = 0.4 + (pickSeq % 100) / 250; return false; }
+    car.path = path; car.leg = 0; car.t = 0; car.live = true;
+    return true;
+  }
+
+  function retargetCars(S) {
     if (!cars || !roadPaved) return;
-    const open = [];
-    for (let r = 0; r < GRIDN; r++) for (let c = 0; c < GRIDN; c++)
-      if (roadPaved[r * GRIDN + c]) open.push(r * GRIDN + c);
-    // one car per twelve paved tiles, which keeps a small town quiet and a
-    // built-out one busy without ever filling the roads bumper to bumper
-    carCount = Math.min(CAR_MAX, Math.floor(open.length / 12));
+    buildStops(S || boundState);
+    // a car whose road was demolished out from under it goes back in the pool
+    for (const car of cars) {
+      if (!car.live || !car.path) continue;
+      for (const k of car.path) if (!roadPaved[k]) { car.live = false; car.path = null; break; }
+    }
+  }
+
+  const _cm = new THREE.Matrix4(), _cv = new THREE.Vector3(),
+    _cq = new THREE.Quaternion(), _cs = new THREE.Vector3(1, 1, 1);
+  const _hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+
+  function updateCars(eff, day, t) {
+    if (!carMesh || !cars) return;
+    routeBudget = 4;
+    const { level, homeward } = trafficPhase(t);
+    lastFlow = level;
+    // one car per twelve paved tiles at full flow, scaled by the time of day.
+    // A hundred cars on a 40x40 board seen from this far up reads as an ant
+    // farm rather than a town, so the cap stays low and the peaks are felt as
+    // a change rather than as a swarm.
+    const pop = homeStops.length && workStops.length
+      ? Math.min(CAR_MAX, Math.floor((stats().pavedTiles / 12) * level)) : 0;
+    carActive = pop;
+
+    const lampsOn = day < 0.45;
+    let li = 0;
     for (let i = 0; i < CAR_MAX; i++) {
       const car = cars[i];
-      if (i >= carCount) { car.live = false; continue; }
-      // keep a car that is still on a paved tile; respawn the rest
-      if (car.live && pavedAt(car.row, car.col)) continue;
-      if (!open.length) { car.live = false; continue; }
-      const k = open[(i * 7919 + 13) % open.length];
-      car.row = (k / GRIDN) | 0; car.col = k % GRIDN;
-      car.dir = (i * 3) & 3; car.t = ((i * 37) % 100) / 100; car.live = true;
+      /* Cars over the current allowance are not yanked off the road -- the
+         rush-hour curve moves continuously, and culling live cars as it falls
+         meant journeys were abandoned halfway and the fleet spent the peak
+         thrashing instead of driving. A car above the line simply finishes what
+         it is doing and is not given another trip. */
+      if (!car.live) {
+        if (i < pop) {
+          car.wait -= eff;
+          if (car.wait <= 0) newTrip(car, (pickSeq & 1023) / 1023 < homeward);
+        }
+        carMesh.setMatrixAt(i, _hidden);
+        carLamp.setMatrixAt(li++, _hidden); carLamp.setMatrixAt(li++, _hidden);
+        continue;
+      }
+
+      car.t += eff * CAR_SPEED;
+      while (car.t >= 1) {
+        car.t -= 1; car.leg++;
+        if (car.leg >= car.path.length - 1) {   // arrived; park, then set off again
+          car.live = false; car.path = null;
+          // a short stop at the kerb, not a shift: most of the fleet should be
+          // moving at any moment or the roads look emptier than the slot count
+          car.wait = 0.25 + ((pickSeq >>> 3) % 100) / 140;
+          break;
+        }
+      }
+      if (!car.live) {
+        carMesh.setMatrixAt(i, _hidden);
+        carLamp.setMatrixAt(li++, _hidden); carLamp.setMatrixAt(li++, _hidden);
+        continue;
+      }
+
+      const a = car.path[car.leg], b = car.path[car.leg + 1];
+      const ar = (a / GRIDN) | 0, ac = a - ar * GRIDN;
+      const br = (b / GRIDN) | 0, bc = b - br * GRIDN;
+      const dc = bc - ac, dr = br - ar;
+      // keep right, the way the centre lines say
+      const side = 0.19, ox = -dr * side, oz = dc * side;
+      const x = worldX(ac) + dc * car.t + ox;
+      const z = worldZ(ar) + dr * car.t + oz;
+      const y = deckAt(car.t < 0.5 ? a : b);
+      _cq.setFromAxisAngle(AY, dc ? (dc > 0 ? 0 : Math.PI) : (dr > 0 ? -Math.PI / 2 : Math.PI / 2));
+      _cm.compose(_cv.set(x, y, z), _cq, _cs);
+      carMesh.setMatrixAt(i, _cm);
+
+      if (lampsOn) {
+        for (const sgn of [-1, 1]) {
+          const lx = x + dc * 0.17 - dr * sgn * 0.05;
+          const lz = z + dr * 0.17 + dc * sgn * 0.05;
+          _cm.compose(_cv.set(lx, y + 0.01, lz), _cq, _cs);
+          carLamp.setMatrixAt(li++, _cm);
+        }
+      } else { carLamp.setMatrixAt(li++, _hidden); carLamp.setMatrixAt(li++, _hidden); }
     }
+    carMesh.instanceMatrix.needsUpdate = true;
+    carLamp.instanceMatrix.needsUpdate = true;
   }
 
   /* STREET LIGHTING.
@@ -1500,68 +1709,6 @@ const R3D = (() => {
     for (let k = n; k < LAMP_MAX; k++) { lampPost.setMatrixAt(k, hidden); lampHead.setMatrixAt(k, hidden); }
     lampPost.instanceMatrix.needsUpdate = true;
     lampHead.instanceMatrix.needsUpdate = true;
-  }
-
-  const _cm = new THREE.Matrix4(), _cv = new THREE.Vector3(),
-    _cq = new THREE.Quaternion(), _cs = new THREE.Vector3(1, 1, 1);
-  const _hidden = new THREE.Matrix4().makeScale(0, 0, 0);
-
-  function updateCars(eff, day) {
-    if (!carMesh || !cars) return;
-    const lampsOn = day < 0.45;
-    let li = 0;
-    for (let i = 0; i < CAR_MAX; i++) {
-      const car = cars[i];
-      if (!car.live) {
-        carMesh.setMatrixAt(i, _hidden);
-        carLamp.setMatrixAt(li++, _hidden); carLamp.setMatrixAt(li++, _hidden);
-        continue;
-      }
-      car.t += eff * CAR_SPEED;
-      while (car.t >= 1) {
-        car.t -= 1;
-        const [dc, dr] = DIRS[car.dir];
-        car.col += dc; car.row += dr;
-        if (!pavedAt(car.row, car.col)) {      // fell off the network: back up and turn
-          car.col -= dc; car.row -= dr;
-        }
-        // carry straight on if the road does; otherwise turn, reversing only
-        // when there is genuinely nowhere else to go
-        const straight = DIRS[car.dir];
-        if (!pavedAt(car.row + straight[1], car.col + straight[0])) {
-          const back = car.dir ^ 1;
-          const options = [];
-          for (let d = 0; d < 4; d++) {
-            if (d === back) continue;
-            if (pavedAt(car.row + DIRS[d][1], car.col + DIRS[d][0])) options.push(d);
-          }
-          car.dir = options.length
-            ? options[(car.col * 7 + car.row * 13 + i) % options.length]
-            : back;
-        }
-      }
-      const [dc, dr] = DIRS[car.dir];
-      // ride on the right-hand side of the carriageway, like the centre lines say
-      const side = 0.19;
-      const ox = -dr * side, oz = dc * side;
-      const x = worldX(car.col) + dc * (car.t - 0.5) + ox;
-      const z = worldZ(car.row) + dr * (car.t - 0.5) + oz;
-      const y = deckAt(car.row, car.col);
-      _cq.setFromAxisAngle(AY, dc ? (dc > 0 ? 0 : Math.PI) : (dr > 0 ? -Math.PI / 2 : Math.PI / 2));
-      _cm.compose(_cv.set(x, y, z), _cq, _cs);
-      carMesh.setMatrixAt(i, _cm);
-
-      if (lampsOn) {
-        for (const sgn of [-1, 1]) {
-          const lx = x + dc * 0.17 - dr * sgn * 0.05;
-          const lz = z + dr * 0.17 + dc * sgn * 0.05;
-          _cm.compose(_cv.set(lx, y + 0.01, lz), _cq, _cs);
-          carLamp.setMatrixAt(li++, _cm);
-        }
-      } else { carLamp.setMatrixAt(li++, _hidden); carLamp.setMatrixAt(li++, _hidden); }
-    }
-    carMesh.instanceMatrix.needsUpdate = true;
-    carLamp.instanceMatrix.needsUpdate = true;
   }
 
   /* --------------------------- wind ------------------------------------
@@ -1727,6 +1874,12 @@ const R3D = (() => {
       else if (faceZ < 0) rec.group.rotation.y = Math.PI;
       else rec.group.rotation.y = 0;
     }
+    // cached once: the per-frame puff drift needs the group's yaw to rotate a
+    // world-space wind vector into this building's frame, and calling trig for
+    // every puff on every building on every frame would be absurd for four
+    // possible angles
+    rec.cosY = Math.cos(rec.group.rotation.y);
+    rec.sinY = Math.sin(rec.group.rotation.y);
     const s = Math.max(0.001, b.scale ?? 1);
     rec.group.scale.set(s, s, s);
     worldGroup.add(rec.group);
@@ -1877,12 +2030,14 @@ const R3D = (() => {
       const t = S.tiles[r][c];
       if (t.type === 'water') continue;          // a river does not dry out
       const v = S.smog[i] || 0;
-      const lit = v > 0.03;
+      const lit = v > 0.02;
       if (!lit && !info.smogged) continue;
       _sc.copy(info.baseColor);
       if (lit) {
         _st.setRGB(1, 1, 1)
-          .lerp(SMOG_DRY, Math.min(1, v * 2.2))
+          // steep at the bottom end: the first hint of a plume should be
+          // visible in the year it arrives, not three years later
+          .lerp(SMOG_DRY, Math.min(1, v * 3))
           .lerp(SMOG_DEAD, Math.max(0, (v - 0.45) * 1.8));
         _sc.multiply(_st);
       }
@@ -1902,7 +2057,9 @@ const R3D = (() => {
     if (carsList()) for (const c of carsList()) if (c.live) cars++;
     let paved = 0;
     if (roadPaved) for (let i = 0; i < roadPaved.length; i++) if (roadPaved[i]) paved++;
-    return { pavedTiles: paved, bridgeTiles: spanCount, cars,
+    return { pavedTiles: paved, bridgeTiles: spanCount,
+             carsMoving: cars, carsAllowed: carActive, flow: +lastFlow.toFixed(2),
+             homeStops: homeStops.length, workStops: workStops.length,
              lamps: lampPost ? LAMP_MAX : 0 };
   }
   const carsList = () => cars;
@@ -2017,6 +2174,17 @@ const R3D = (() => {
       else if (rec.group.scale.x !== 1) rec.group.scale.set(1, 1, 1);
       if (rec.rotor) rec.rotor.rotation.z = -animTime * 2.1;
       const gx = rec.group.position.x, gz = rec.group.position.z;
+      /* The puff positions below are LOCAL to rec.group, and every building
+         that fronts a street is yawed to face its road -- including the data
+         centre, which is the only one of those that emits anything. So its
+         cooling steam was drifting along the building's own axes: a data centre
+         facing north blew its plume north whatever the wind was doing. Power
+         plants were never yawed, which is why only the data centres looked
+         wrong and why this survived so long.
+
+         The drift is computed in world space and rotated INTO the group's frame
+         before it is applied, so every plume on the board leans the same way. */
+      const cy = rec.cosY, sy = rec.sinY;
       for (const p of rec.puffs) {
         const ph = fract(animTime * 0.055 + p.phase);   // slower: a long life downwind
         /* Drift is close to LINEAR in age now (a slight ease at birth only).
@@ -2033,10 +2201,14 @@ const R3D = (() => {
            the way a real plume widens and wanders as it disperses. */
         const wob  = Math.sin(ph * 8.5 + p.phase * 24.7) * 1.15 * ph;
         const lift = Math.sin(ph * 6.1 + p.phase * 11.3) * 0.42 * ph;
+        // world-space offset from the stack...
+        const dxw = WIND.x * travel - WIND_DIR.z * wob;
+        const dzw = WIND.z * travel + WIND_DIR.x * wob;
+        // ...rotated into the group's frame to be applied
         p.mesh.position.set(
-          p.baseX + WIND.x * travel - WIND_DIR.z * wob,
+          p.baseX + dxw * cy - dzw * sy,
           p.baseY + 3.2 * Math.sqrt(ph) + lift,
-          p.baseZ + WIND.z * travel + WIND_DIR.x * wob);
+          p.baseZ + dxw * sy + dzw * cy);
         // born small at the stack, billow outward, and thin out only at the very
         // end of the run so the trail stays readable right across the map
         const env = Math.min(1, Math.min(ph * 10, (1 - ph) * 7));
@@ -2044,7 +2216,10 @@ const R3D = (() => {
            whole map, so a plume from a plant near the downwind side would
            otherwise leave a line of white blobs hanging over empty sky. Puffs
            share cached materials, so opacity is not per-mesh — shrink instead. */
-        const wx = gx + p.mesh.position.x, wz = gz + p.mesh.position.z;
+        // world position for the edge fade: the base is in the rotated frame
+        // too, so it has to be turned back out before adding the world drift
+        const wx = gx + (p.baseX * cy + p.baseZ * sy) + dxw;
+        const wz = gz + (-p.baseX * sy + p.baseZ * cy) + dzw;
         const over = Math.max(Math.abs(wx), Math.abs(wz)) - GRIDN / 2;
         const edge = over <= 0 ? 1 : Math.max(0, 1 - over / 9);
         const sc = env * edge * (0.5 + 2.1 * ph) * (0.75 + 0.5 * fract(p.phase * 7.3));
@@ -2061,7 +2236,7 @@ const R3D = (() => {
     if (battAccMat) battAccMat.emissiveIntensity = 0.15 + 1.35 * (S.batterySoC || 0);
 
     updateWind(S, day);
-    updateCars(eff, day);
+    updateCars(eff, day, t);
     if (lampHeadMat) {
       const glow = 1.5 * (1 - Math.min(1, day * 1.6));
       if (lampHeadMat.emissiveIntensity !== glow) lampHeadMat.emissiveIntensity = glow;

@@ -761,7 +761,19 @@ const WIND_UNIT = (() => {
 
 const PLUME_LEN = 8;        // tiles downwind before a plume has thinned to nothing
 const SMOG_DECAY = 0.70;    // survives year to year; ~3 years to clear once the source goes
-const SMOG_GAIN  = 0.35;    // how much of a year's emission sticks
+/* How much of a year's emission sticks. This was 0.35, and the arithmetic on
+   that is unforgiving: with 30% decaying away each year the field only reaches
+   30% of its eventual level in the first year and 66% by the third, so the
+   ground took four or five minutes of play to visibly turn -- long enough that
+   nobody connects the dead grass to the plant that killed it. At 0.70 a coal
+   stack browns the ground under its plume inside one year and sterilises it
+   inside two, which is the timescale the rest of the game runs on.
+
+   It also separates the fossil plants properly, which the old value did not.
+   Around a gas turbine the field settles just under the 0.55 no-build
+   threshold: the grass goes yellow and stays yellow. Around coal it saturates.
+   Gas spoils the land; coal kills it. */
+const SMOG_GAIN  = 0.70;
 
 /* Local air quality is soot, not carbon. A gas turbine and a coal station are
    within a factor of two of each other on CO2 per year and nowhere near it on
